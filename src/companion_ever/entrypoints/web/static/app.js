@@ -139,7 +139,7 @@ async function api(path, opts = {}) {
   if (S.account && opts.method && !['GET','HEAD'].includes(opts.method.toUpperCase())) headers['X-CSRF-Token'] = S.account.csrf_token;
   if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
   const controller = new AbortController();
-  const timer = setTimeout(()=>controller.abort(),15000);
+  const timer = setTimeout(()=>controller.abort(),opts.timeout || 15000);
   try {
     const res = await fetch(path, Object.assign({cache:'no-store', credentials:'same-origin'}, opts, { headers, signal:opts.signal || controller.signal }));
     if (!res.ok) {
@@ -160,6 +160,7 @@ async function api(path, opts = {}) {
 }
 
 const base = () => S.group ? `/api/groups/${S.group.id}` : `/api/persona/${encodeURIComponent(S.user)}/${encodeURIComponent(S.persona)}`;
+const mediaComposer=CompanionMedia.init({api,toast,send,identity:()=>S.account?.csrf_token || ''});
 
 /* ============================================================
    页面层：消息 / 通讯录 / 我 / 会话 / 角色资料 / TA 的记忆
@@ -571,7 +572,7 @@ function renderConvs() {
     const last = c.last;
     const preview = c.error
       ? '加载失败，正在重试…'
-      : (last ? (last.role === 'user' ? '我：' : '') + last.content : '还没有聊过');
+      : (last ? (last.role === 'user' ? '我：' : '') + displayMessage(last) : '还没有聊过');
     const badge = c.unread
       ? `<span class="badge">${c.unread > 99 ? '99+' : c.unread}</span>`
       : '<span style="height:18px"></span>';
@@ -1183,8 +1184,13 @@ async function refreshUsage() {
       + row('输入 / 输出 token', `${tokens('input_tokens')} / ${tokens('output_tokens')}`)
       + row('其中缓存输入', tokens('cached_input_tokens'))
       + row('模型累计耗时', usage.read_error ? '—' : `${(calls.elapsed_ms / 1000).toFixed(1)} 秒`);
+    if(usage.media){
+      box.innerHTML+=row('语音识别',`${Math.ceil(usage.media.audio_seconds)} / ${usage.media.audio_limit} 秒`)
+        +row('图片说明',`${usage.media.image_calls} / ${usage.media.image_limit} 次`);
+    }
     const hint = document.createElement('div'); hint.className = 'usage-notes';
     const lines = [];
+    if(usage.layers.media?.calls)lines.push(`附件识别 ${usage.layers.media.calls} 次。识别成功后复用结果，失败重试也占额度。`);
     if (!usage.read_error) lines.push(`已记录调用：聊天 ${usage.layers.chat.calls} · 整理 ${usage.layers.extraction.calls} · 摘要 ${usage.layers.summary.calls}${usage.layers.coordination?.calls ? ` · 协调 ${usage.layers.coordination.calls}` : ''}`);
     lines.push(`消息额度每天 ${fmtTime(usage.resets_at).slice(-5)} 重置。`);
     lines.push('Token 仅汇总已上报用量，缺失项以「—」或「部分」标注。');
@@ -1451,6 +1457,11 @@ function restoreComposerDraft() {
   $('input').value=draft?.text || '';S.inputBefore=$('input').value;
   S.quote=draft?.quote || null;S.mentions=draft?.mentions?.map(m=>({...m})) || [];renderComposerQuote();
   $('input').style.height='auto';
+  mediaComposer.setScope(S.account?.user_id || S.user,base());
+}
+function displayMessage(message){
+  const text=message?.display_content ?? message?.content ?? '';
+  return text || (message?.attachments || message?.media_drafts || []).map(a=>a.kind==='audio'?'[语音]':'[图片]').join(' ');
 }
 function quoteLabel(message) { return message.role==='user' ? '我' : (message.sender_name || (message.sender_id && personaName(S.user,message.sender_id)) || S.personaTitle || '对方'); }
 function renderComposerQuote() {
@@ -1462,7 +1473,7 @@ function clearComposerContext() {
   renderComposerQuote();closeMessageActions();closeMentionPicker(false);
 }
 function selectQuote(message) {
-  S.quote={id:message.id,content:message.content,role:message.role,sender_id:message.sender_id,sender_name:message.sender_name};
+  S.quote={id:message.id,content:displayMessage(message),role:message.role,sender_id:message.sender_id,sender_name:message.sender_name};
   renderComposerQuote();closeMessageActions();$('input').focus();
   if(wasAtBottom)requestAnimationFrame(()=>anchorBottom());
 }
@@ -1490,7 +1501,7 @@ function openMessageActions(message,x,y,element=null,keyboard=false) {
   if(document.activeElement===$('input'))$('input').blur();
   messageActionEl?.classList.add('message-selected');
   const body=messageActionEl?.querySelector('.body'),selection=window.getSelection?.();
-  messageSelectedText=body?.innerText || message.content;
+  messageSelectedText=body?.innerText || displayMessage(message);
   if(body && selection && document.createRange){const range=document.createRange();range.selectNodeContents(body);selection.removeAllRanges();selection.addRange(range);}
   const mention=$('message-mention-action');
   mention.classList.toggle('hidden',!S.group || message.role!=='assistant' || !S.group.members?.some(m=>m.persona_id===message.sender_id));
@@ -1521,7 +1532,7 @@ function bindMessageActions(el,message) {
 async function copyMessage() {
   const message=messageActionTarget;if(!message)return;
   const selection=window.getSelection?.(),body=messageActionEl?.querySelector('.body');
-  const text=selection && !selection.isCollapsed && body?.contains(selection.anchorNode) && body.contains(selection.focusNode) ? selection.toString() : messageSelectedText || message.content;
+  const text=selection && !selection.isCollapsed && body?.contains(selection.anchorNode) && body.contains(selection.focusNode) ? selection.toString() : messageSelectedText || displayMessage(message);
   try {
     if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);
     else {
@@ -2426,8 +2437,9 @@ document.addEventListener('visibilitychange', () => {
 localStorage.removeItem('ce_pin');
 
 function invalidateAccess() {
+  const mediaCleanup=mediaComposer.clear();
   closeArchivedActions();
-  if(cacheOwner())accessCacheCleanup=Promise.resolve(conversationCache.clear(cacheOwner()));
+  accessCacheCleanup=Promise.all([mediaCleanup,cacheOwner() ? conversationCache.clear(cacheOwner()) : null]);
   ++usageRequest; usageSnapshot = null;
   $('usage-stats').innerHTML='';$('usage-stats').setAttribute('aria-busy','false');
   $('usage-refresh').disabled=false;$('usage-refresh').textContent='刷新';$('usage-refresh').classList.remove('is-loading');
@@ -2506,6 +2518,7 @@ async function boot() {
   }
   await resolveTarget(navigation!==viewRequest);
   if(request!==bootRequest)return;
+  mediaComposer.setScope(S.account.user_id,base());
   if (S.debug) {
     $('call-log-link').classList.remove('hidden');
     $('call-log-link').href = `/calls.html?user=${enc(S.user)}${S.group ? "" : "&persona="+enc(S.persona)}`;
@@ -2642,9 +2655,9 @@ async function fetchHistory(reset, opts) {
     for (const id of clients) delete pending[id];
     writeOutbox(pending);
     for (const [id, entry] of Object.entries(pending)) {
-      if (typeof entry !== 'object' || !entry || !entry.error || S.messages.some(m => m.client_message_id === id)) continue;
+      if (typeof entry !== 'object' || !entry || (!entry.error && !entry.media_drafts?.length) || S.messages.some(m => m.client_message_id === id)) continue;
       S.messages.push({id:'unsent-'+id, role:'user', content:entry.content, created_at:entry.created_at,
-        client_message_id:id, rejected:entry.error, localOnly:true,quoted_message_id:entry.quoted_message_id,quoted_message:entry.quoted_message,mentions:entry.mentions});
+        client_message_id:id, rejected:entry.error, pending:!entry.error, localOnly:true,quoted_message_id:entry.quoted_message_id,quoted_message:entry.quoted_message,mentions:entry.mentions,media_drafts:entry.media_drafts,attachments:entry.attachments});
     }
     S.hasMore = msgs.length >= PAGE;
     S.hasNewer=false;
@@ -2890,8 +2903,13 @@ function renderMsg(role, content, thinking, id, message = null) {
   if (id) el.dataset.id = id;
   const text = document.createElement('div');
   text.className = 'body';
-  text.innerHTML = renderMarkdown(content);
+  text.innerHTML = renderMarkdown(message?.display_content ?? content);
   el.appendChild(text);
+  if(message?.attachments?.length || message?.media_drafts?.length){
+    if(!text.textContent)text.classList.add('hidden');
+    mediaComposer.renderAttachments(el,message.attachments?.length ? message.attachments : message.media_drafts);
+    if(message.pending){const status=document.createElement('span');status.className='media-pending';status.textContent='附件处理中，等待发送…';el.appendChild(status);}
+  }
   if (S.group && role === 'assistant' && message?.sender_id) {
     const sender=document.createElement('div');sender.className='message-sender';sender.textContent=message.sender_name || personaName(S.user,message.sender_id);
     el.insertBefore(sender,text);
@@ -2899,7 +2917,7 @@ function renderMsg(role, content, thinking, id, message = null) {
   if (message?.quoted_message) {
     const quote=document.createElement('button');quote.className='message-quote';quote.type='button';
     const preview=document.createElement('span');preview.className='message-quote-text';
-    preview.textContent=quoteLabel(message.quoted_message)+ '：' + message.quoted_message.content;
+    preview.textContent=quoteLabel(message.quoted_message)+ '：' + displayMessage(message.quoted_message);
     quote.appendChild(preview);
     quote.onclick=()=>jumpToQuote(message.quoted_message.id);
     el.appendChild(quote);
@@ -3320,10 +3338,11 @@ function readOutbox(user=S.user,persona=S.persona,groupId=persona == null ? S.gr
 }
 function writeOutbox(value,user=S.user,persona=S.persona,groupId=persona == null ? S.group?.id : null) { localStorage.setItem(outboxKey(user,persona,groupId), JSON.stringify(value)); }
 function pendingEntry(entry) { return typeof entry === 'string' || (!!entry && typeof entry === 'object' && !entry.error && typeof entry.content === 'string'); }
-function entryPayload(entry) { return typeof entry === 'string' ? {content:entry} : {content:entry.content,quoted_message_id:entry.quoted_message_id || null,mentions:entry.mentions || []}; }
+function entryPayload(entry) { return typeof entry === 'string' ? {content:entry} : {content:entry.content,quoted_message_id:entry.quoted_message_id || null,mentions:entry.mentions || [],attachment_ids:entry.attachment_ids || []}; }
 
 function confirmUserBubble(clientId,message) {
   const el=Array.from($('chat').querySelectorAll('.msg')).find(node=>node.dataset.clientId===clientId);
+  el?.querySelector('.media-pending')?.remove();
   if(!el || el.dataset.id===String(message.id))return;
   el.dataset.id=message.id;bindMessageActions(el,message);
 }
@@ -3346,7 +3365,7 @@ async function retryUnsent(id) {
   const pending = readOutbox(), entry = pending[id];
   if (!entry || typeof entry !== 'object') return;
   const retry={...entry};delete retry.error;
-  pending[id] = retry.quoted_message_id || retry.mentions?.length ? retry : retry.content; writeOutbox(pending);
+  pending[id] = retry.quoted_message_id || retry.mentions?.length || retry.media_drafts?.length ? retry : retry.content; writeOutbox(pending);
   const message = S.messages.find(m => m.client_message_id === id);
   if (message) { message.pending = true; delete message.rejected; }
   S.latestClientMessageId = id;
@@ -3363,23 +3382,29 @@ function flushOutbox(user,persona) {
   const scope=groupId ? `/api/groups/${groupId}` : `/api/persona/${enc(user)}/${enc(persona)}`,key=scope;
   if (outboxFlushes.has(key)) return outboxFlushes.get(key);
   const work=(async () => {
-    for (const [id,entry] of Object.entries(readOutbox(user,persona,groupId))) {
+    for (const [id,original] of Object.entries(readOutbox(user,persona,groupId))) {
+      let entry=original;
       if (!pendingEntry(entry)) continue;
       let receipt;
       try {
+        if(entry.media_drafts?.length){
+          entry=await mediaComposer.prepareEntry(entry,groupId ? {conversation_id:groupId} : {persona_id:persona});
+          const pending=readOutbox(user,persona,groupId);pending[id]=entry;writeOutbox(pending,user,persona,groupId);
+        }
         receipt=await api(groupId ? `${scope}/messages` : '/api/messages',{method:'POST',body:JSON.stringify({user_id:user,persona_id:persona || '',...entryPayload(entry),client_message_id:id})});
       } catch (error) {
-        if (![403,409,422,429].includes(error.status)) throw error;
+        if (![400,403,404,409,413,422,429].includes(error.status)) throw error;
         blockOutboxMessage(user,persona,id,error.message,groupId);
         continue;
       }
       const pending=readOutbox(user,persona,groupId); delete pending[id]; writeOutbox(pending,user,persona,groupId);
       if (scope===base()) {
         const saved=S.messages.find(m=>m.client_message_id===id);
-        if (saved) { saved.id=receipt.message_id; saved.pending=false; delete saved.rejected;confirmUserBubble(id,saved); }
+        if (saved) { saved.id=receipt.message_id; saved.pending=false; if(entry.attachments)saved.attachments=entry.attachments;delete saved.rejected;confirmUserBubble(id,saved); }
         cacheChatWindow();
         if (!S.latestClientMessageId || S.latestClientMessageId===id) S.generationId=receipt.generation_id;
       }
+      mediaComposer.release(entry);
     }
   })();
   outboxFlushes.set(key,work);
@@ -3488,6 +3513,7 @@ function handleWs(m) {
       // Retry only unacknowledged input, with its original idempotency key.
       for (const [id, entry] of Object.entries(readOutbox())) {
         if (!pendingEntry(entry)) continue;
+        if(entry.media_drafts?.length)continue;
         S.latestClientMessageId = id;
         S.ws.send(JSON.stringify({type: 'chat',...entryPayload(entry), client_message_id: id}));
       }
@@ -3660,10 +3686,11 @@ function send() {
   if(S.locating)return;
   const input = $('input');
   const text = S.group ? input.value : input.value.trim();
-  if (!text.trim()) return;
+  if (!text.trim() && !mediaComposer.drafts.length) return;
   if (!S.user || (!S.persona && !S.group)) return;
   if(S.group)localStorage.removeItem(continueKey());
-  const context={quoted_message_id:S.quote?.id || null,quoted_message:S.quote ? {...S.quote} : null,mentions:sendMentions(text)};
+  let mediaDrafts;try{mediaDrafts=mediaComposer.take();}catch(error){toast(error.message);return;}
+  const context={quoted_message_id:S.quote?.id || null,quoted_message:S.quote ? {...S.quote} : null,mentions:sendMentions(text),media_drafts:mediaDrafts};
   if(S.viewMode!=='live'){
     cancelLocation();S.quoteReturn=null;S.viewMode='live';S.hasNewer=false;updateHistoryBar();
   }
@@ -3679,18 +3706,19 @@ function send() {
   const empty = box.querySelector('.empty');
   if (empty) empty.remove();
   const now = new Date().toISOString();
-  const el = renderMsg('user', text, null, null,context);
+  const el = renderMsg('user', text, null, null,{...context,pending:true});
   el.dataset.clientId=requestId;
   appendChatMsg(el, now);
   S.messages.push({ id: Date.now(), role: 'user', content: text, created_at: now, client_message_id: requestId, pending:true,...context });
   input.value = '';
   input.style.height = 'auto';
   clearComposerContext();
+  mediaComposer.sync();
 
   const pending = readOutbox();
-  pending[requestId] = context.quoted_message_id || context.mentions.length ? {content:text,...context} : text;
+  pending[requestId] = context.quoted_message_id || context.mentions.length || context.media_drafts.length ? {content:text,...context} : text;
   writeOutbox(pending);
-  if (S.connected && S.ws && S.ws.readyState === WebSocket.OPEN) {
+  if (!context.media_drafts.length && S.connected && S.ws && S.ws.readyState === WebSocket.OPEN) {
     try { S.ws.send(JSON.stringify({ type: 'chat', content: text, client_message_id: requestId,quoted_message_id:context.quoted_message_id,mentions:context.mentions })); }
     catch (_) { recoverReply(true); }
   } else recoverReply(true);

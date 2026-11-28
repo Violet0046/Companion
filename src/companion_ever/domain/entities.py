@@ -109,6 +109,8 @@ class ConversationMessage:
     sender_kind: Optional[str] = None
     sender_id: Optional[str] = None
     sender_name: Optional[str] = None
+    display_content: Optional[str] = None
+    attachments: list[dict] = field(default_factory=list)
 
     def to_llm_dict(self) -> dict:
         return {"role": self.role, "content": self.content}

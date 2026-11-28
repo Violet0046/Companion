@@ -3,17 +3,24 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ChatIn(BaseModel):
     """发送一条消息。"""
 
-    content: str = Field(min_length=1, max_length=16000)
+    content: str = Field(default='', max_length=16000)
+    attachment_ids: list[str] = Field(default_factory=list,max_length=5)
     client_message_id: str | None = Field(default=None, max_length=128)
     user_id: str = ""
     persona_id: str = ""
     quoted_message_id: int | None = Field(default=None, gt=0, strict=True)
+
+    @model_validator(mode='after')
+    def has_content(self):
+        if not self.content.strip() and not self.attachment_ids:
+            raise ValueError('消息不能为空')
+        return self
 
 
 class CloseSessionIn(BaseModel):
@@ -79,6 +86,8 @@ class MessageOut(BaseModel):
     id: int = Field(description="消息 id，用作分页游标（before_id / after_id）")
     role: str
     content: str
+    display_content: str | None = None
+    attachments: list[dict] = Field(default_factory=list)
     created_at: Optional[str] = None
     thinking: Optional[str] = None
     client_message_id: Optional[str] = None

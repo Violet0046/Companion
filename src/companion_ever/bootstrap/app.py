@@ -42,6 +42,7 @@ from companion_ever.infrastructure.web_push import WebPushSender
 from companion_ever.conversations.proactive import ProactiveService
 from companion_ever.accounts.usage import AccountUsage
 from companion_ever.conversations.groups import GroupService
+from companion_ever.media.service import MediaService
 
 
 @dataclass
@@ -75,6 +76,7 @@ class Services:
     proactive: ProactiveService | None = None
     usage: AccountUsage | None = None
     groups: GroupService | None = None
+    media: MediaService | None = None
 
 
 @dataclass
@@ -112,6 +114,12 @@ class AppContext:
         if self.services.groups is None:
             self.services.groups=GroupService(self.services.chat.generations,self.services.conversation.authorizer,self.services.prompt,self.llm)
         self.services.generation.groups=self.services.groups
+        if self.services.media is None:
+            self.services.media = MediaService(self.conn,self.cfg.media,self.cfg.db_path.parent/'media',
+                self.services.conversation,self.llm,tz_offset_hours=self.cfg.tz_offset_hours)
+        self.services.generation.media=self.services.media
+        self.services.prompt.media=self.services.media
+        self.services.media.call_logs=self.call_logs
         self.services.groups.notifications=self.services.notifications
         self.services.groups.on_member_left=self.services.session_close.jobs.revoke_group
         self.services.persona.before_deactivate=self.services.groups.remove_persona

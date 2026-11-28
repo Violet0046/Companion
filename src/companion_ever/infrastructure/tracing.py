@@ -10,7 +10,7 @@ from pathlib import Path
 import threading
 
 
-LAYERS = ('chat', 'extraction', 'summary', 'coordination')
+LAYERS = ('chat', 'extraction', 'summary', 'coordination', 'media')
 STATUSES = ('ok', 'error', 'aborted')
 _context = ContextVar('model_call_context', default=None)
 

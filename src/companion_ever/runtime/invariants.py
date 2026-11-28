@@ -67,7 +67,7 @@ def check_prompt_invariants(
 
     # 2. 总长度在预算内
     total_chars = len(system_prompt) + sum(
-        len(str(m.get("content", ""))) for m in messages[1:]
+        len(_text(m.get("content", ""))) for m in messages[1:]
     )
     budget = prompt_budget_chars()
     if total_chars > budget:
@@ -83,7 +83,7 @@ def check_prompt_invariants(
     #    应用资料消息不是对话历史，也不替代本轮原话。
     if last_db_message:
         tail = "".join(
-            str(m.get("content", "")) for m in messages[-3:]
+            _text(m.get("content", "")) for m in messages[-3:]
         )
         probe = last_db_message[:60].strip()
         if probe and probe not in tail:
@@ -97,6 +97,10 @@ def check_prompt_invariants(
 
     # Empty recall is valid for unrelated queries; retrieval errors must be reported explicitly.
     return violations
+
+
+def _text(content):
+    return content if isinstance(content,str) else '\n'.join(p.get('text','') for p in content if p.get('type')=='text')
 
 
 # ============ 抽取期不变量 ============

@@ -148,7 +148,10 @@ class GroupService:
         for cid in ids:self.leave(user,cid,persona)
 
     def present(self,row):
+        from companion_ever.media.service import message_media
         m=dict(row)
+        m.update({'attachments':[], **message_media(row)})
+        m.pop('media_json',None)
         m['mentions']=json.loads(m.pop('mentions_json','[]'))
         m['quoted_message']=self.repo.messages.quote(m['conversation_id'],m['quoted_message_id']) if m.get('quoted_message_id') is not None else None
         return m
@@ -233,7 +236,7 @@ class GroupService:
             m['created_at']=m['created_at'].replace(' ','T')+'Z'
             if m['quoted_message']:
                 q=m['quoted_message'];q['created_at']=q['created_at'].replace(' ','T')+'Z'
-        return [{k:m[k] for k in ('id','role','sender_kind','sender_id','sender_name','content','created_at','quoted_message','mentions')} for m in history]
+        return [{k:m[k] for k in ('id','role','sender_kind','sender_id','sender_name','content','created_at','quoted_message','mentions','attachments')} for m in history]
 
     def _request(self,g,layer,persona,messages,purpose):
         with transaction(self.conn):

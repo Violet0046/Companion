@@ -140,6 +140,20 @@ class BackgroundConfig:
 
 
 @dataclass(frozen=True)
+class MediaConfig:
+    speech_api_key: str = ""
+    max_images: int = 4
+    max_audio_seconds: int = 60
+    max_upload_bytes: int = 12 * 1024 * 1024
+    daily_audio_seconds: int = 600
+    daily_image_calls: int = 30
+
+    def __post_init__(self):
+        if min(self.daily_audio_seconds, self.daily_image_calls) < 0:
+            raise ValueError('附件每日额度不能为负数，0 表示关闭对应识别')
+
+
+@dataclass(frozen=True)
 class AccountLimitsConfig:
     daily_messages: int = 200
     concurrent_replies: int = 2
@@ -166,6 +180,7 @@ class AppConfig:
         "background",
         "push_subject",
         "account_limits",
+        "media",
     )
 
     def __init__(
@@ -182,6 +197,7 @@ class AppConfig:
         background: BackgroundConfig | dict | None = None,
         push_subject: str = "",
         account_limits: AccountLimitsConfig | dict | None = None,
+        media: MediaConfig | dict | None = None,
     ):
         self.db_path = Path(db_path)
         self.tz_offset_hours = tz_offset_hours
@@ -202,6 +218,7 @@ class AppConfig:
         self.background=background if isinstance(background,BackgroundConfig) else BackgroundConfig(**(background or {}))
         self.push_subject = push_subject.strip()
         self.account_limits = account_limits if isinstance(account_limits, AccountLimitsConfig) else AccountLimitsConfig(**(account_limits or {}))
+        self.media = media if isinstance(media, MediaConfig) else MediaConfig(**(media or {}))
 
     @classmethod
     def from_env(
@@ -242,6 +259,9 @@ class AppConfig:
             idle_session_minutes=int(env_source.get("COMPANION_IDLE_MINUTES", "120")),
             extraction_timeout=float(env_source.get("COMPANION_EXTRACTION_TIMEOUT", "120")),
             push_subject=env_source.get('COMPANION_PUSH_SUBJECT', ''),
+            media=MediaConfig(speech_api_key=env_source.get('COMPANION_SPEECH_API_KEY', ''),
+                daily_audio_seconds=int(env_source.get('COMPANION_DAILY_AUDIO_SECONDS', '600')),
+                daily_image_calls=int(env_source.get('COMPANION_DAILY_IMAGE_CALLS', '30'))),
             account_limits=AccountLimitsConfig(
                 daily_messages=int(env_source.get('COMPANION_DAILY_MESSAGES', '200')),
                 concurrent_replies=int(env_source.get('COMPANION_CONCURRENT_REPLIES', '2')),

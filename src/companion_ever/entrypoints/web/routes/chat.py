@@ -97,7 +97,7 @@ def receive_message(request: Request,payload: ChatIn):
     ctx=request.app.state.ctx
     user,persona=resolve_target(ctx,request.app.state.web_cfg,request.state.account['user_id'],payload.persona_id)
     try:
-        g,created=ctx.services.generation.submit(user,persona,payload.content,payload.client_message_id,quoted_message_id=payload.quoted_message_id)
+        g,created=ctx.services.generation.submit(user,persona,payload.content,payload.client_message_id,quoted_message_id=payload.quoted_message_id,attachment_ids=payload.attachment_ids)
     except LimitExceeded:
         raise
     except ValueError as exc:
@@ -261,6 +261,8 @@ def post_chat(
     cfg = request.app.state.web_cfg
 
     user_id, persona_id = resolve_target(ctx, cfg, request.state.account['user_id'], payload.persona_id)
+    if payload.attachment_ids:
+        raise HTTPException(400,'附件消息请使用 /api/messages 接口')
     try:
         raw = ctx.services.chat.chat(user_id, persona_id, payload.content, payload.client_message_id,quoted_message_id=payload.quoted_message_id)
     except PermissionError as e:
@@ -379,7 +381,7 @@ async def ws_chat(
 
             if mtype == "chat":
                 content = str((msg or {}).get("content") or "")
-                if not content.strip():
+                if not content.strip() and not msg.get('attachment_ids'):
                     continue
                 if len(content) > 16000:
                     await conn.send({'type':'error','message':'消息过长，请控制在 16000 字以内'})
@@ -391,7 +393,7 @@ async def ws_chat(
                     generation, created = await run_in_threadpool(
                         submit, user_id, conversation_id if conversation_id is not None else persona_id, content,
                         str(msg.get('client_message_id') or '') or None, on_event=emit,
-                        quoted_message_id=msg.get('quoted_message_id'),**options)
+                        quoted_message_id=msg.get('quoted_message_id'),attachment_ids=msg.get('attachment_ids'),**options)
                 except LimitExceeded as exc:
                     channel[1].set()
                     await conn.send({'type':'error','message':str(exc),'code':exc.code,

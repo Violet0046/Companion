@@ -315,6 +315,8 @@ def list_history(
             id=m.id,
             role=m.role,
             content=m.content,
+            display_content=m.display_content,
+            attachments=m.attachments,
             created_at=_s(m.created_at, tz),
             thinking=thinking_map.get(m.id),
             client_message_id=m.client_message_id,

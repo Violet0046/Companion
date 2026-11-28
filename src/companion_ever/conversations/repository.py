@@ -7,6 +7,7 @@ from typing import Optional
 
 from companion_ever.domain.entities import ConversationMessage
 from companion_ever.utils.timeutil import tz_modifier
+from companion_ever.media.service import message_media
 
 
 
@@ -26,6 +27,7 @@ def row_to_conversation_message(row: sqlite3.Row) -> ConversationMessage:
         sender_kind=row['sender_kind'] if 'sender_kind' in row.keys() else None,
         sender_id=row['sender_id'] if 'sender_id' in row.keys() else None,
         sender_name=row['sender_name'] if 'sender_name' in row.keys() else None,
+        **message_media(row),
     )
 
 
@@ -105,11 +107,13 @@ class ConversationRepo:
     def quote(self, conversation_id, message_id):
         if type(message_id) is not int or message_id <= 0:
             raise ValueError('引用消息 ID 无效')
-        row = self.conn.execute("SELECT id,role,content,sender_kind,sender_id,sender_name,created_at FROM conversation_log "
+        row = self.conn.execute("SELECT id,role,content,sender_kind,sender_id,sender_name,created_at,media_json FROM conversation_log "
             "WHERE id=? AND conversation_id=? AND role IN ('user','assistant')", (message_id,conversation_id)).fetchone()
         if row is None:
             raise ValueError('只能引用当前会话中可见的已发送消息')
-        return dict(row)
+        result={**dict(row), **message_media(row)}
+        result.pop('media_json',None)
+        return result
 
     def quote_for_persona(self,user,persona,message_id):
         row=self.conn.execute("SELECT id FROM conversation WHERE user_id=? AND persona_id=? AND kind='private'",(user,persona)).fetchone()
@@ -224,7 +228,7 @@ class ConversationRepo:
             按 created_at 升序的 marker 列表（可能少于 n 个）
         """
         rows = self.conn.execute(
-            "SELECT id, user_id, persona_id, turn_index, role, content, created_at, client_message_id, quoted_message_id, conversation_id "
+            "SELECT id, user_id, persona_id, turn_index, role, content, created_at, client_message_id, quoted_message_id, conversation_id, media_json "
             "FROM conversation_log "
             "WHERE user_id = ? AND persona_id = ? AND role = 'session_close' "
             "ORDER BY created_at DESC, id DESC LIMIT ?",
@@ -265,7 +269,7 @@ class ConversationRepo:
             按 id 升序的列表（**取最近 limit 条**，不是最早的）
         """
         sql = (
-            "SELECT id, user_id, persona_id, turn_index, role, content, created_at, client_message_id, quoted_message_id, conversation_id "
+            "SELECT id, user_id, persona_id, turn_index, role, content, created_at, client_message_id, quoted_message_id, conversation_id, media_json "
             "FROM conversation_log "
             "WHERE user_id = ? AND persona_id = ? "
             "  AND role IN ('user', 'assistant')"
@@ -423,7 +427,7 @@ class ConversationRepo:
             limit: 最多返回多少条
         """
         sql = (
-            "SELECT id, user_id, persona_id, turn_index, role, content, created_at, client_message_id, quoted_message_id, conversation_id "
+            "SELECT id, user_id, persona_id, turn_index, role, content, created_at, client_message_id, quoted_message_id, conversation_id, media_json "
             "FROM conversation_log "
             "WHERE user_id = ? AND persona_id = ? AND role IN ('user', 'assistant')"
         )
@@ -500,7 +504,7 @@ class ConversationRepo:
             return []
         where = " OR ".join(["content LIKE ?"] * len(patterns))
         sql = (
-            "SELECT id, user_id, persona_id, turn_index, role, content, created_at, client_message_id, quoted_message_id, conversation_id "
+            "SELECT id, user_id, persona_id, turn_index, role, content, created_at, client_message_id, quoted_message_id, conversation_id, media_json "
             "FROM conversation_log "
             f"WHERE user_id = ? AND persona_id = ? AND role IN ('user', 'assistant') "
             f"  AND ({where}) "
@@ -537,7 +541,7 @@ class ConversationRepo:
             按时间正序的列表（ConversationMessage 实体）
         """
         rows = self.conn.execute(
-            "SELECT id, user_id, persona_id, turn_index, role, content, created_at, client_message_id, quoted_message_id, conversation_id "
+            "SELECT id, user_id, persona_id, turn_index, role, content, created_at, client_message_id, quoted_message_id, conversation_id, media_json "
             "FROM conversation_log "
             "WHERE user_id = ? AND persona_id = ? "
             "  AND role IN ('user', 'assistant') "

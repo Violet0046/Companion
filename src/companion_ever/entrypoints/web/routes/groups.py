@@ -103,7 +103,7 @@ def read(request:Request,cid:int,payload:ReadIn):
 def receive(request:Request,cid:int,payload:GroupChatIn):
     ctx,user=target(request,cid)
     g,created=checked(ctx.services.generation.submit_group,user,cid,payload.content,payload.client_message_id,
-        quoted_message_id=payload.quoted_message_id,mentions=payload.mentions)
+        quoted_message_id=payload.quoted_message_id,mentions=payload.mentions,attachment_ids=payload.attachment_ids)
     return {'message_id':g['trigger_message_id'],'generation_id':g['id'],'status':g['status'],'duplicate':not created}
 
 

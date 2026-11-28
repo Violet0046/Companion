@@ -7,7 +7,7 @@ import re
 
 def migrate(conn):
     version = conn.execute('PRAGMA user_version').fetchone()[0]
-    if version > 17:
+    if version > 18:
         raise ValueError('数据库版本比当前程序新，拒绝降级运行')
     if version < 1:
         _migrate_jobs(conn)
@@ -44,6 +44,44 @@ def migrate(conn):
 
     if conn.execute('PRAGMA user_version').fetchone()[0] < 17:
         _add_persona_names_and_pins(conn)
+    if conn.execute('PRAGMA user_version').fetchone()[0] < 18:
+        _add_media(conn)
+
+
+def _add_media(conn):
+    from companion_ever.infrastructure.database.connection import transaction
+    path = conn.execute('PRAGMA database_list').fetchone()[2]
+    if path and conn.execute('SELECT 1 FROM user LIMIT 1').fetchone():
+        target = Path(path + '.bak-before-media-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f'))
+        target.touch(mode=0o600, exist_ok=False)
+        backup = sqlite3.connect(target)
+        try:
+            conn.backup(backup)
+        finally:
+            backup.close()
+    with transaction(conn):
+        if 'media_json' not in {r[1] for r in conn.execute('PRAGMA table_info(conversation_log)')}:
+            conn.execute("ALTER TABLE conversation_log ADD COLUMN media_json TEXT NOT NULL DEFAULT '{}'")
+        conn.execute('''CREATE TABLE IF NOT EXISTS media_asset (
+            id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES user(id),
+            conversation_id INTEGER NOT NULL REFERENCES conversation(id) ON DELETE CASCADE,
+            message_id INTEGER REFERENCES conversation_log(id) ON DELETE CASCADE,
+            upload_key TEXT NOT NULL, source_hash TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('image','audio')), mime TEXT NOT NULL,
+            size INTEGER NOT NULL, duration REAL, width INTEGER, height INTEGER,
+            status TEXT NOT NULL DEFAULT 'uploaded' CHECK(status IN ('uploaded','processing','ready','failed')),
+            description TEXT NOT NULL DEFAULT '', error TEXT,
+            lease_token TEXT, lease_until REAL NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id,conversation_id,upload_key))''')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_media_message ON media_asset(message_id)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_media_owner ON media_asset(user_id,message_id)')
+        conn.execute('CREATE TABLE IF NOT EXISTS media_garbage(id TEXT PRIMARY KEY)')
+        conn.execute('CREATE TABLE IF NOT EXISTS media_usage(user_id TEXT NOT NULL REFERENCES user(id),day TEXT NOT NULL,audio_seconds REAL NOT NULL,image_calls INTEGER NOT NULL)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_media_usage ON media_usage(user_id,day)')
+        conn.execute('''CREATE TRIGGER IF NOT EXISTS media_deleted AFTER DELETE ON media_asset
+            BEGIN INSERT OR IGNORE INTO media_garbage(id) VALUES(old.id); END''')
+        conn.execute('PRAGMA user_version=18')
 
 
 def _add_persona_names_and_pins(conn):

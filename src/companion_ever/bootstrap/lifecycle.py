@@ -4,7 +4,7 @@ import threading
 
 
 class ApplicationLifecycle:
-    def __init__(self, conn, tasks, generations, memory, conversations, sessions, *, idle_minutes=120, interval=15, proactive=None, notifications=None):
+    def __init__(self, conn, tasks, generations, memory, conversations, sessions, *, idle_minutes=120, interval=15, proactive=None, notifications=None, media=None):
         self.conn = conn
         self.tasks = tasks
         self.generations = generations
@@ -15,6 +15,7 @@ class ApplicationLifecycle:
         self.interval = interval
         self.proactive=proactive
         self.notifications=notifications
+        self.media=media
         self._lock = threading.Lock()
         self._tick_lock = threading.Lock()
         self._stop = threading.Event()
@@ -56,6 +57,8 @@ class ApplicationLifecycle:
                     actions.append(('主动联系',self.proactive.tick))
                 if self.notifications is not None:
                     actions.append(('通知投递',self.notifications.tick))
+                if self.media is not None:
+                    actions.append(('附件清理',self.media.cleanup))
                 for name, action in actions:
                     if self._stop.is_set():
                         break
@@ -87,4 +90,4 @@ def build_lifecycle(cfg, conn, services):
     return ApplicationLifecycle(conn, services.extraction.runtime, services.generation,
                                 services.background, services.conversation, services.session_close,
                                 idle_minutes=cfg.idle_session_minutes,
-                                proactive=services.proactive, notifications=services.notifications)
+                                proactive=services.proactive, notifications=services.notifications,media=services.media)

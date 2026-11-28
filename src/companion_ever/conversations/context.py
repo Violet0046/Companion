@@ -57,6 +57,7 @@ class PromptService:
         self.recent_message_limit = recent_message_limit
         self.history_max_messages = history_max_messages
         self.summary_service = summary_service
+        self.media = None
 
     def build(
         self,
@@ -138,6 +139,15 @@ class PromptService:
                 "content": msg.content if msg.id == current_message_id else self._render_message(msg),
             })
 
+        if self.media is not None:
+            # Attach originals only to their own user turn, with a bounded recent budget.
+            remaining=4
+            for msg, native in reversed(list(zip(history,messages[2:]))):
+                parts=self.media.image_parts(user_id,[{'id':msg.id,'attachments':msg.attachments}],limit=remaining)
+                if parts:
+                    native['content']=[{'type':'text','text':native['content']},*parts]
+                    remaining-=len(parts)//2
+
         self._check_invariants(
             user_id, persona_id, system_prompt, messages,
             related_notes=related_notes,
@@ -170,8 +180,12 @@ class PromptService:
         if notes:payload['related_notes']=self._render_related_notes(notes,self.note_service.sources(user,persona,[n.id for n in notes]))
         if derived:payload['summaries']=derived
         if external_payload:payload['external_context']=external_payload
+        content=json.dumps(payload,ensure_ascii=False)
+        if self.media is not None:
+            parts=self.media.image_parts(user,history)
+            if parts:content=[{'type':'text','text':content},*parts]
         return {'system_prompt':system,'messages':[{'role':'system','content':system},
-            {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]}
+            {'role':'user','content':content}]}
 
     def build_group_coordination(self,user,*,members,eligible_ids,history,trigger_message_id,spoken_ids,remaining,conversation_id=None,manual=False):
         cards=[{'persona_id':m['persona_id'],'joined_after_message_id':m.get('joined_after_message_id',0),'persona':self._get_persona_basics(user,m['persona_id'])} for m in members]

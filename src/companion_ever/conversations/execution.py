@@ -34,6 +34,7 @@ class GenerationService:
         self.settings = setting_service
         self.proactive = proactive
         self.groups = groups
+        self.media = None
         self.on_proactive_message = None
         self.on_group_message=None
         self._lock = threading.Lock()
@@ -51,16 +52,27 @@ class GenerationService:
                 execution.cancelled = True
             self.repo.interrupt_running(tuple(self._executions))
 
-    def submit(self, user, persona, content, client_message_id=None, *, on_event=None, quoted_message_id=None):
-        generation, created = self.chat.receive(user, persona, content, client_message_id, quoted_message_id=quoted_message_id)
+    def submit(self, user, persona, content, client_message_id=None, *, on_event=None, quoted_message_id=None, attachment_ids=None):
+        with transaction(self.conn):
+            self.authorizer.require_persona(user,persona)
+            metadata=None
+            if attachment_ids:
+                cid=self.repo.messages.ensure_conversation(user,persona)
+                content,metadata=self.media.message_input(user,cid,content,attachment_ids)
+            generation, created = self.chat.receive(user, persona, content, client_message_id, quoted_message_id=quoted_message_id)
+            if metadata:self.media.bind(user,generation['trigger_message_id'],metadata)
         # A repeated queued receipt also needs execution, even if its original
         # caller disappeared between committing the receipt and starting work.
         if created or generation['status'] == 'queued' or on_event is not None:
             self._start(generation, on_event)
         return generation, created
 
-    def submit_group(self,user,cid,content,client_message_id=None,*,on_event=None,quoted_message_id=None,mentions=None):
-        generation,created=self.groups.receive(user,cid,content,client_message_id,quoted_message_id=quoted_message_id,mentions=mentions)
+    def submit_group(self,user,cid,content,client_message_id=None,*,on_event=None,quoted_message_id=None,mentions=None,attachment_ids=None):
+        with transaction(self.conn):
+            metadata=None
+            if attachment_ids:content,metadata=self.media.message_input(user,cid,content,attachment_ids)
+            generation,created=self.groups.receive(user,cid,content,client_message_id,quoted_message_id=quoted_message_id,mentions=mentions)
+            if metadata:self.media.bind(user,generation['trigger_message_id'],metadata)
         if created or generation['status']=='queued' or on_event is not None:self._start(generation,on_event)
         return generation,created
 

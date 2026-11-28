@@ -15,7 +15,8 @@ router = APIRouter()
 @router.get('/api/usage')
 def account_usage(request: Request, date: str = ''):
     try:
-        return request.app.state.ctx.services.usage.summary(request.state.account['user_id'], date or None)
+        services=request.app.state.ctx.services;user=request.state.account['user_id']
+        return {**services.usage.summary(user,date or None),'media':services.media.usage(user,date or None)}
     except ValueError as exc:
         raise HTTPException(400, '日期必须使用 YYYY-MM-DD') from exc
 
@@ -35,7 +36,7 @@ def _records(request, day, user_id, persona_id, layer, status, job_id):
 
 @router.get('/api/calls')
 def calls(request: Request, date: str = '', user_id: str = '', persona_id: str = '',
-          layer: Literal['chat', 'extraction', 'summary', 'coordination'] | None = None,
+          layer: Literal['chat', 'extraction', 'summary', 'coordination', 'media'] | None = None,
           status: Literal['ok', 'error', 'aborted'] | None = None, job_id: str | None = None,
           limit: int = Query(200, ge=1, le=500)):
     store, day, user, persona, records = _records(request, date, user_id, persona_id, layer, status, job_id)
@@ -46,7 +47,7 @@ def calls(request: Request, date: str = '', user_id: str = '', persona_id: str =
 
 @router.get('/api/calls/export')
 def export(request: Request, date: str = '', user_id: str = '', persona_id: str = '',
-           layer: Literal['chat', 'extraction', 'summary', 'coordination'] | None = None,
+           layer: Literal['chat', 'extraction', 'summary', 'coordination', 'media'] | None = None,
            status: Literal['ok', 'error', 'aborted'] | None = None, job_id: str | None = None):
     _, day, _, _, records = _records(request, date, user_id, persona_id, layer, status, job_id)
     return StreamingResponse((json.dumps(row, ensure_ascii=False) + '\n' for row in reversed(records)),
