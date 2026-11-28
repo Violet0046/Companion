@@ -1,7 +1,7 @@
 /* Read-only diagnostics. Rows, totals and exports always share the same filters. */
 const $=id=>document.getElementById(id);
-const names={chat:'聊天',extraction:'记忆整理',summary:'摘要更新',coordination:'群聊协调',media:'附件识别'};
-const callName=r=>r.layer==='chat'&&r.purpose==='proactive'?'主动聊天':names[r.layer];
+const names={chat:'聊天',extraction:'记忆整理',summary:'摘要更新',coordination:'群聊协调',media:'附件处理'};
+const callName=r=>r.layer==='chat'&&r.purpose==='proactive'?'主动聊天':r.layer==='media'?({speech_recognition:'语音识别',speech_synthesis:'语音合成',image_description:'图片说明'}[r.purpose] || names.media):names[r.layer];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>n===null||n===undefined?'未知':n.toLocaleString('zh-CN');
 const seconds=n=>(n/1000).toFixed(n>=10000?1:2)+' s';

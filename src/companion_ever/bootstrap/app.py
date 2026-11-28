@@ -43,6 +43,7 @@ from companion_ever.conversations.proactive import ProactiveService
 from companion_ever.accounts.usage import AccountUsage
 from companion_ever.conversations.groups import GroupService
 from companion_ever.media.service import MediaService
+from companion_ever.media.voice import VoiceService
 
 
 @dataclass
@@ -77,6 +78,7 @@ class Services:
     usage: AccountUsage | None = None
     groups: GroupService | None = None
     media: MediaService | None = None
+    voice: VoiceService | None = None
 
 
 @dataclass
@@ -120,6 +122,11 @@ class AppContext:
         self.services.generation.media=self.services.media
         self.services.prompt.media=self.services.media
         self.services.media.call_logs=self.call_logs
+        if self.services.voice is None:self.services.voice=VoiceService(self.services.media)
+        self.services.voice.call_logs=self.call_logs
+        self.services.media.voice=self.services.voice
+        self.services.groups.voice=self.services.voice
+        self.services.generation.voice=self.services.voice
         self.services.groups.notifications=self.services.notifications
         self.services.groups.on_member_left=self.services.session_close.jobs.revoke_group
         self.services.persona.before_deactivate=self.services.groups.remove_persona

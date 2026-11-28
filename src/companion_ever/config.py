@@ -142,6 +142,12 @@ class BackgroundConfig:
 @dataclass(frozen=True)
 class MediaConfig:
     speech_api_key: str = ""
+    speech_mode: str = 'flash'
+    tts_api_key: str = ''
+    tts_voice_id: str = 'multi_female_tuanzi_v3_uranus_bigtts'
+    tts_instructions: str = ''
+    daily_tts_characters: int = 2000
+    max_tts_characters: int = 1200
     max_images: int = 4
     max_audio_seconds: int = 60
     max_upload_bytes: int = 12 * 1024 * 1024
@@ -149,8 +155,14 @@ class MediaConfig:
     daily_image_calls: int = 30
 
     def __post_init__(self):
-        if min(self.daily_audio_seconds, self.daily_image_calls) < 0:
-            raise ValueError('附件每日额度不能为负数，0 表示关闭对应识别')
+        if min(self.daily_audio_seconds, self.daily_image_calls,self.daily_tts_characters) < 0:
+            raise ValueError('附件每日额度不能为负数，0 表示关闭对应处理')
+        if self.max_tts_characters<1:
+            raise ValueError('单条语音合成字数上限必须大于0')
+        if self.speech_mode not in ('flash','streaming'):
+            raise ValueError('COMPANION_SPEECH_MODE 必须为 flash 或 streaming')
+        if len(self.tts_instructions)>160:
+            raise ValueError('语音表达指令最多160字')
 
 
 @dataclass(frozen=True)
@@ -260,6 +272,12 @@ class AppConfig:
             extraction_timeout=float(env_source.get("COMPANION_EXTRACTION_TIMEOUT", "120")),
             push_subject=env_source.get('COMPANION_PUSH_SUBJECT', ''),
             media=MediaConfig(speech_api_key=env_source.get('COMPANION_SPEECH_API_KEY', ''),
+                speech_mode=env_source.get('COMPANION_SPEECH_MODE','flash'),
+                tts_api_key=env_source.get('COMPANION_TTS_API_KEY',''),
+                tts_voice_id=env_source.get('COMPANION_TTS_VOICE_ID','multi_female_tuanzi_v3_uranus_bigtts').strip(),
+                tts_instructions=env_source.get('COMPANION_TTS_INSTRUCTIONS',''),
+                daily_tts_characters=int(env_source.get('COMPANION_DAILY_TTS_CHARACTERS','2000')),
+                max_tts_characters=int(env_source.get('COMPANION_MAX_TTS_CHARACTERS','1200')),
                 daily_audio_seconds=int(env_source.get('COMPANION_DAILY_AUDIO_SECONDS', '600')),
                 daily_image_calls=int(env_source.get('COMPANION_DAILY_IMAGE_CALLS', '30'))),
             account_limits=AccountLimitsConfig(

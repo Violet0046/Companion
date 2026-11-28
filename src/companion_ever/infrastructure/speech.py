@@ -1,17 +1,32 @@
 """Volcano recording-file recognition for bounded, mono PCM WAV uploads."""
 import base64
 import uuid
+import gzip
+import io
+import json
+import struct
+import threading
+import time
+import wave
+from urllib.parse import quote
 
 import httpx
 
 
+class SpeechError(ValueError):
+    """Only local, safe descriptions cross the service boundary."""
+
+
 class SpeechRecognizer:
-    def __init__(self, api_key):
+    def __init__(self, api_key, mode='flash'):
         self.api_key = api_key
+        self.mode=mode
 
     def transcribe(self, data):
         if not self.api_key:
             raise ValueError('服务器尚未配置语音识别')
+        if self.mode=='streaming':
+            return self._streaming(data)
         try:
             response = httpx.post(
                 'https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash',
@@ -31,3 +46,106 @@ class SpeechRecognizer:
         if not text:
             raise ValueError('没有识别出语音，请确认录音中有清晰说话声')
         return text
+
+    def _streaming(self,data):
+        # The browser still records a message first. This is not a realtime call UI.
+        try:
+            from websockets.sync.client import connect
+            from websockets.exceptions import WebSocketException
+        except ImportError:
+            raise SpeechError('语音识别依赖未安装，请先在服务器更新项目依赖') from None
+        stop=threading.Event();sender=None
+        try:
+            with wave.open(io.BytesIO(data)) as audio:
+                pcm=audio.readframes(audio.getnframes())
+            request={'user':{'uid':'companion'},'audio':{'format':'pcm','codec':'raw','rate':16000,'bits':16,'channel':1},
+                     'request':{'model_name':'bigmodel','enable_itn':True,'enable_punc':True}}
+            headers={'X-Api-Key':self.api_key,'X-Api-Resource-Id':'volc.seedasr.sauc.duration',
+                     'X-Api-Request-Id':str(uuid.uuid4()),'X-Api-Sequence':'-1'}
+            deadline=time.monotonic()+60
+            with connect('wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream',additional_headers=headers,
+                         open_timeout=10,close_timeout=2,max_size=4*1024*1024) as socket:
+                socket.send(asr_packet(1,json.dumps(request).encode(),json_payload=True))
+                def send_audio():
+                    try:
+                        for offset in range(0,len(pcm),6400):
+                            if stop.is_set():break
+                            last=offset+6400>=len(pcm)
+                            socket.send(asr_packet(2,pcm[offset:offset+6400],last=last))
+                            if not last and stop.wait(.1):break
+                    except Exception:
+                        stop.set();socket.close()
+                sender=threading.Thread(target=send_audio,daemon=True,name='asr-audio')
+                sender.start()
+                while time.monotonic()<deadline:
+                    body,last=asr_response(socket.recv(timeout=min(15,max(.1,deadline-time.monotonic()))))
+                    if body.get('code') not in (None,0,1000,20000000):raise SpeechError('语音识别服务未能完成识别')
+                    if last:
+                        text=body.get('result',{}).get('text','').strip()
+                        if not text:raise SpeechError('没有识别出说话声，请重新录制')
+                        return text
+                raise SpeechError('语音识别超时，请稍后重试')
+        except SpeechError:
+            raise
+        except (WebSocketException,TimeoutError,OSError,ValueError,TypeError,AttributeError,struct.error):
+            raise SpeechError('流式语音识别暂不可用，请检查语音Key及流式识别2.0开通权限') from None
+        finally:
+            stop.set()
+            if sender is not None:sender.join(timeout=2)
+
+
+def asr_packet(kind,payload,*,json_payload=False,last=False):
+    compressed=gzip.compress(payload)
+    return bytes([0x11,(kind<<4)|(2 if last else 0),0x11 if json_payload else 0x01,0])+struct.pack('>I',len(compressed))+compressed
+
+
+def asr_response(frame):
+    if not isinstance(frame,bytes) or len(frame)<8 or frame[0]>>4!=1:
+        raise SpeechError('语音识别响应格式无效')
+    offset=(frame[0]&15)*4;kind=frame[1]>>4;flags=frame[1]&15
+    if offset<4 or kind not in (9,15):raise SpeechError('语音识别响应格式无效')
+    if kind==15:raise SpeechError('语音识别服务拒绝请求，请检查开通权限及录音格式')
+    if flags&1:offset+=4
+    if offset+4>len(frame):raise SpeechError('语音识别响应不完整')
+    length=struct.unpack('>I',frame[offset:offset+4])[0];payload=frame[offset+4:]
+    if len(payload)!=length or frame[2]>>4!=1 or frame[2]&15 not in (0,1):
+        raise SpeechError('语音识别响应格式无效')
+    if frame[2]&15:payload=gzip.decompress(payload)
+    if len(payload)>1024*1024:raise SpeechError('语音识别响应过长')
+    body=json.loads(payload)
+    if not isinstance(body,dict):raise SpeechError('语音识别响应格式无效')
+    return body,bool(flags&2)
+
+
+class SpeechSynthesizer:
+    def __init__(self,api_key):
+        self.api_key=api_key
+
+    def synthesize(self,text,voice_id,instructions=''):
+        if not self.api_key:raise SpeechError('服务器尚未配置语音合成')
+        payload={'text':text,'model_id':'doubao-seed-tts-3.0','language_code':'zh-CN',
+                 'output_format':{'format':'mp3','sample_rate':24000,'bit_rate':64000},
+                 'enable_markdown_filter':True}
+        if instructions.strip():payload['voice_settings']={'instructions':[instructions.strip()]}
+        data=bytearray();finished=False;deadline=time.monotonic()+60
+        try:
+            with httpx.stream('POST','https://voice.cn-beijing.volces.com/api/v3/text-to-speech/'+quote(voice_id,safe='')+'/streaming',
+                              headers={'X-Api-Key':self.api_key,'X-Request-Id':str(uuid.uuid4())},json=payload,timeout=20) as response:
+                response.raise_for_status()
+                for line in response.iter_lines():
+                    if time.monotonic()>deadline:raise SpeechError('语音合成超时，请稍后重试')
+                    if not line.strip():continue
+                    if len(line)>1024*1024:raise SpeechError('语音合成响应过长')
+                    event=json.loads(line)
+                    if event.get('event')=='audio':
+                        data.extend(base64.b64decode(event['audio'],validate=True))
+                        if len(data)>12*1024*1024:raise SpeechError('合成语音超过文件大小限制')
+                    elif event.get('event')=='final':
+                        if event.get('reason')!='TTS_STREAM_FINAL_REASON_CLOSED':raise SpeechError('语音合成未正常结束')
+                        finished=True;break
+                    elif event.get('event')=='error':raise SpeechError('语音合成服务未完成请求，请检查音色和权限')
+        except SpeechError:raise
+        except (httpx.HTTPError,ValueError,KeyError,TypeError,AttributeError):
+            raise SpeechError('语音合成服务暂不可用，请检查TTS Key、3.0音色及服务开通状态') from None
+        if not finished or not data:raise SpeechError('语音合成响应不完整，请重试')
+        return bytes(data)

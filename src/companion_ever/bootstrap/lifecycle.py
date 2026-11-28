@@ -28,6 +28,7 @@ class ApplicationLifecycle:
                     raise RuntimeError('上一次应用扫描仍在停止中')
                 return
             self.tasks.start()
+            if self.media is not None:self.media.voice.start()
             self.generations.start()
             if self.notifications is not None:
                 self.notifications.start()
@@ -72,6 +73,7 @@ class ApplicationLifecycle:
     def stop(self):
         with self._lock:
             self._stop.set()
+            if self.media is not None:self.media.voice.stop()
             if self.notifications is not None:
                 self.notifications.shutdown()
             thread = self._thread

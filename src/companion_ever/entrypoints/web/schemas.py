@@ -88,6 +88,7 @@ class MessageOut(BaseModel):
     content: str
     display_content: str | None = None
     attachments: list[dict] = Field(default_factory=list)
+    voice: dict | None = None
     created_at: Optional[str] = None
     thinking: Optional[str] = None
     client_message_id: Optional[str] = None

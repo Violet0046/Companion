@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from companion_ever.infrastructure.database.connection import transaction
-from companion_ever.infrastructure.speech import SpeechRecognizer
+from companion_ever.infrastructure.speech import SpeechRecognizer,SpeechError
 from companion_ever.infrastructure.tracing import call_context
 from companion_ever.prompts import load
 from companion_ever.accounts.usage import LimitExceeded
@@ -37,15 +37,16 @@ class MediaService:
         self.root = Path(root)
         self.conversations = conversations
         self.llm = llm
-        self.speech = SpeechRecognizer(config.speech_api_key)
+        self.speech = SpeechRecognizer(config.speech_api_key,config.speech_mode)
         self.zone = timezone(timedelta(hours=tz_offset_hours))
         self.call_logs = None
 
     def usage(self, user, day=None):
         day = day or datetime.now(self.zone).date().isoformat()
-        row = self.conn.execute('SELECT coalesce(sum(audio_seconds),0),coalesce(sum(image_calls),0) FROM media_usage WHERE user_id=? AND day=?', (user, day)).fetchone()
+        row = self.conn.execute('SELECT coalesce(sum(audio_seconds),0),coalesce(sum(image_calls),0),coalesce(sum(tts_characters),0) FROM media_usage WHERE user_id=? AND day=?', (user, day)).fetchone()
         return {'day':day, 'audio_seconds':row[0], 'image_calls':row[1],
-                'audio_limit':self.config.daily_audio_seconds, 'image_limit':self.config.daily_image_calls}
+                'audio_limit':self.config.daily_audio_seconds, 'image_limit':self.config.daily_image_calls,
+                'tts_characters':row[2],'tts_limit':self.config.daily_tts_characters}
 
     def _reserve(self, user, row):
         used = self.usage(user)
@@ -82,6 +83,7 @@ class MediaService:
     def public(self, row):
         result = {key: row[key] for key in ('id', 'kind', 'status', 'duration', 'width', 'height', 'error')}
         result.update(url=f"/api/media/{row['id']}/file", description=row['description'])
+        if 'origin' in row.keys() and row['origin']=='tts':result['generated']=True
         if row['kind'] == 'image':
             result['thumbnail_url'] = f"/api/media/{row['id']}/file?thumbnail=1"
         return result
@@ -181,7 +183,7 @@ class MediaService:
                 finally:
                     if self.call_logs is not None:
                         self.call_logs.append({'id':'call_'+uuid.uuid4().hex,'started_at':started_at,
-                            'layer':'media','model':'doubao-asr-flash','purpose':'speech_recognition',
+                            'layer':'media','model':'doubao-asr-'+self.config.speech_mode,'purpose':'speech_recognition',
                             'status':'error' if failed else 'ok','duration_ms':round((time.perf_counter()-clock)*1000,2),
                             'user_id':user,'persona_id':self.scope(user,row['conversation_id'])['persona_id'] or '',
                             'generation_id':None,'job_id':None,'attempt_id':None,'attempt':1,'call_index':1,
@@ -204,12 +206,13 @@ class MediaService:
                 self.owned(user,asset_id)
                 self.conn.execute("UPDATE media_asset SET status='ready',description=?,lease_token=NULL,lease_until=0 WHERE id=? AND lease_token=?",
                                   (description,asset_id,token))
-        except Exception:
+        except Exception as exc:
+            error=str(exc) if row['kind']=='audio' and isinstance(exc,SpeechError) else '附件识别未完成，可以重试'
             logging.getLogger(__name__).warning('附件识别失败：asset=%s kind=%s',asset_id,row['kind'])
             with transaction(self.conn):
-                self.conn.execute("UPDATE media_asset SET status='failed',error='附件识别未完成，可以重试',lease_token=NULL,lease_until=0 WHERE id=? AND lease_token=?",
-                                  (asset_id,token))
-            raise ValueError('附件识别未完成，可以重试') from None
+                self.conn.execute("UPDATE media_asset SET status='failed',error=?,lease_token=NULL,lease_until=0 WHERE id=? AND lease_token=?",
+                                  (error,asset_id,token))
+            raise ValueError(error) from None
         return self.public(self.owned(user,asset_id))
 
     def message_input(self, user, cid, text, asset_ids):

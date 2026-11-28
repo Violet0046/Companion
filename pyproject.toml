@@ -22,6 +22,7 @@ dependencies = [
     "argon2-cffi>=23.1,<26",
     "Pillow>=11,<14",
     "httpx>=0.27,<1",
+    "websockets>=14,<17",
 ]
 
 [project.optional-dependencies]

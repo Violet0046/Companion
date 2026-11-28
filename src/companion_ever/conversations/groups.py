@@ -152,6 +152,7 @@ class GroupService:
         m=dict(row)
         m.update({'attachments':[], **message_media(row)})
         m.pop('media_json',None)
+        if getattr(self,'voice',None) is not None:m['voice']=self.voice.states(m['user_id'],[m['id']]).get(m['id'])
         m['mentions']=json.loads(m.pop('mentions_json','[]'))
         m['quoted_message']=self.repo.messages.quote(m['conversation_id'],m['quoted_message_id']) if m.get('quoted_message_id') is not None else None
         return m

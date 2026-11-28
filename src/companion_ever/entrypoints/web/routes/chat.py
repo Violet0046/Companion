@@ -54,6 +54,17 @@ def _authorized_ctx(request, user_id, persona_id):
     return ctx
 
 
+@router.get('/api/persona/{user_id}/{persona_id}/voice')
+def voice_setting(request:Request,user_id:str,persona_id:str):
+    return _authorized_ctx(request,user_id,persona_id).services.voice.setting(user_id,persona_id)
+
+
+@router.put('/api/persona/{user_id}/{persona_id}/voice')
+def set_voice_setting(request:Request,user_id:str,persona_id:str,payload:ProactiveIn):
+    try:return _authorized_ctx(request,user_id,persona_id).services.voice.setting(user_id,persona_id,payload.enabled)
+    except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+
 @router.get('/api/persona/{user_id}/{persona_id}/generations/{generation_id}')
 def generation_status(request: Request,user_id: str,persona_id: str,generation_id: str):
     ctx=_authorized_ctx(request,user_id,persona_id)
@@ -83,7 +94,10 @@ def retry_generation(request: Request,user_id: str,persona_id: str,generation_id
 
 
 def _present_message(message):
-    return {**message, 'created_at': message['created_at'].replace(' ', 'T') + 'Z'}
+    from companion_ever.media.service import message_media
+    result={**message,**message_media(message),'created_at': message['created_at'].replace(' ', 'T') + 'Z'}
+    result.pop('media_json',None)
+    return result
 
 
 def _present_snapshot(snapshot):

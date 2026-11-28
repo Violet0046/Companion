@@ -7,7 +7,7 @@ import re
 
 def migrate(conn):
     version = conn.execute('PRAGMA user_version').fetchone()[0]
-    if version > 18:
+    if version > 19:
         raise ValueError('数据库版本比当前程序新，拒绝降级运行')
     if version < 1:
         _migrate_jobs(conn)
@@ -46,6 +46,43 @@ def migrate(conn):
         _add_persona_names_and_pins(conn)
     if conn.execute('PRAGMA user_version').fetchone()[0] < 18:
         _add_media(conn)
+    if conn.execute('PRAGMA user_version').fetchone()[0] < 19:
+        _add_voice_replies(conn)
+
+
+def _add_voice_replies(conn):
+    from companion_ever.infrastructure.database.connection import transaction
+    path=conn.execute('PRAGMA database_list').fetchone()[2]
+    if path and conn.execute('SELECT 1 FROM user LIMIT 1').fetchone():
+        target=Path(path+'.bak-before-voice-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f'))
+        target.touch(mode=0o600,exist_ok=False)
+        backup=sqlite3.connect(target)
+        try:conn.backup(backup)
+        finally:backup.close()
+    with transaction(conn):
+        for table,column,definition in [
+            ('user_settings','voice_reply','INTEGER NOT NULL DEFAULT 0 CHECK(voice_reply IN (0,1))'),
+            ('media_asset','origin',"TEXT NOT NULL DEFAULT 'upload'"),
+            ('media_usage','tts_characters','INTEGER NOT NULL DEFAULT 0')]:
+            if column not in {r[1] for r in conn.execute('PRAGMA table_info('+table+')')}:
+                conn.execute('ALTER TABLE '+table+' ADD COLUMN '+column+' '+definition)
+        conn.execute('''CREATE TABLE IF NOT EXISTS voice_reply (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL REFERENCES user(id),
+            conversation_id INTEGER NOT NULL REFERENCES conversation(id) ON DELETE CASCADE,
+            message_id INTEGER NOT NULL UNIQUE REFERENCES conversation_log(id) ON DELETE CASCADE,
+            status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','running','ready','failed')),
+            manual INTEGER NOT NULL DEFAULT 0,attempt INTEGER NOT NULL DEFAULT 0,
+            voice_id TEXT NOT NULL DEFAULT '',instructions TEXT NOT NULL DEFAULT '',
+            source_hash TEXT NOT NULL DEFAULT '',lease_token TEXT,lease_until REAL NOT NULL DEFAULT 0,
+            asset_id TEXT REFERENCES media_asset(id) ON DELETE SET NULL,error TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)''')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_voice_pending ON voice_reply(status,id)')
+        conn.execute('''CREATE TRIGGER IF NOT EXISTS queue_voice_reply AFTER INSERT ON conversation_log
+            WHEN NEW.role='assistant' AND NEW.sender_kind='persona' AND EXISTS (
+                SELECT 1 FROM user_settings WHERE user_id=NEW.user_id AND persona_id=NEW.sender_id AND voice_reply=1)
+            BEGIN INSERT INTO voice_reply(user_id,conversation_id,message_id)
+                VALUES(NEW.user_id,NEW.conversation_id,NEW.id); END''')
+        conn.execute('PRAGMA user_version=19')
 
 
 def _add_media(conn):

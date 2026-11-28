@@ -35,6 +35,7 @@ class GenerationService:
         self.proactive = proactive
         self.groups = groups
         self.media = None
+        self.voice = None
         self.on_proactive_message = None
         self.on_group_message=None
         self._lock = threading.Lock()
@@ -121,6 +122,9 @@ class GenerationService:
     def snapshot(self, user, persona, generation_id):
         generation = self._owned(user, persona, generation_id)
         outputs = self.repo.outputs(generation_id)
+        if self.voice is not None:
+            voices=self.voice.states(user,[m['id'] for m in outputs])
+            for output in outputs:output['voice']=voices.get(output['id'])
         if not self.settings.get_show_thinking(user, persona):
             for output in outputs:
                 output.pop('thinking', None)
@@ -225,6 +229,8 @@ class GenerationService:
                     if tail:
                         yield {'type': 'delta', 'content': tail, 'generation_id': gid}
                     message = dict(event['message'])
+                    if self.voice is not None:
+                        message['voice']=self.voice.states(generation['user_id'],[message['id']]).get(message['id'])
                     show = message.get('persona_id') is not None and self.settings.get_show_thinking(generation['user_id'], generation['persona_id'])
                     thinking = message.get('thinking')
                     if not show:

@@ -5,6 +5,7 @@ from starlette.concurrency import run_in_threadpool
 import time
 
 from companion_ever.infrastructure.database.connection import transaction
+from companion_ever.accounts.usage import LimitExceeded
 
 router=APIRouter(prefix='/api/media')
 
@@ -17,8 +18,25 @@ def target(request):
 def config(request:Request):
     svc,user=target(request)
     return {'audio_enabled':bool(svc.config.speech_api_key and svc.config.daily_audio_seconds),
+            'tts_enabled':svc.voice.configured,
             'max_images':svc.config.max_images,'max_audio_seconds':svc.config.max_audio_seconds,
             'usage':svc.usage(user)}
+
+
+@router.get('/replies/{message_id}/voice')
+def reply_voice(request:Request,message_id:int):
+    svc,user=target(request)
+    try:return svc.voice.state(user,message_id)
+    except LookupError as exc:raise HTTPException(404,str(exc)) from exc
+
+
+@router.post('/replies/{message_id}/voice')
+def create_reply_voice(request:Request,message_id:int):
+    svc,user=target(request)
+    try:return svc.voice.request(user,message_id)
+    except LimitExceeded:raise
+    except LookupError as exc:raise HTTPException(404,str(exc)) from exc
+    except ValueError as exc:raise HTTPException(409,str(exc)) from exc
 
 
 @router.post('')

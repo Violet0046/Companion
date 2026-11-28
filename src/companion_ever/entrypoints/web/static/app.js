@@ -160,7 +160,9 @@ async function api(path, opts = {}) {
 }
 
 const base = () => S.group ? `/api/groups/${S.group.id}` : `/api/persona/${encodeURIComponent(S.user)}/${encodeURIComponent(S.persona)}`;
-const mediaComposer=CompanionMedia.init({api,toast,send,identity:()=>S.account?.csrf_token || ''});
+const mediaComposer=CompanionMedia.init({api,toast,send,identity:()=>S.account?.csrf_token || '',
+  onCapabilities:()=>{for(const el of $('chat').querySelectorAll('.msg[data-id]')){const message=S.messages.find(m=>String(m.id)===el.dataset.id);if(message)mediaComposer.renderVoice(el,message);}},
+  onVoiceReady:(mid,asset)=>{const message=S.messages.find(m=>m.id===mid);if(!message)return;message.voice={status:'ready',asset};message.attachments=[...(message.attachments || []).filter(a=>!a.generated),asset];cacheChatWindow();if(wasAtBottom)requestAnimationFrame(()=>anchorBottom());}});
 
 /* ============================================================
    页面层：消息 / 通讯录 / 我 / 会话 / 角色资料 / TA 的记忆
@@ -1186,11 +1188,13 @@ async function refreshUsage() {
       + row('模型累计耗时', usage.read_error ? '—' : `${(calls.elapsed_ms / 1000).toFixed(1)} 秒`);
     if(usage.media){
       box.innerHTML+=row('语音识别',`${Math.ceil(usage.media.audio_seconds)} / ${usage.media.audio_limit} 秒`)
-        +row('图片说明',`${usage.media.image_calls} / ${usage.media.image_limit} 次`);
+        +row('图片说明',`${usage.media.image_calls} / ${usage.media.image_limit} 次`)
+        +row('语音合成',`${usage.media.tts_characters || 0} / ${usage.media.tts_limit || 0} 计费字符`);
     }
     const hint = document.createElement('div'); hint.className = 'usage-notes';
     const lines = [];
-    if(usage.layers.media?.calls)lines.push(`附件识别 ${usage.layers.media.calls} 次。识别成功后复用结果，失败重试也占额度。`);
+    if(usage.layers.media?.calls)lines.push(`图片与语音处理 ${usage.layers.media.calls} 次。成功后复用结果，失败重试也占额度。`);
+    if(usage.media)lines.push('语音合成中汉字按2个计费字符计，重复播放不消耗合成额度。');
     if (!usage.read_error) lines.push(`已记录调用：聊天 ${usage.layers.chat.calls} · 整理 ${usage.layers.extraction.calls} · 摘要 ${usage.layers.summary.calls}${usage.layers.coordination?.calls ? ` · 协调 ${usage.layers.coordination.calls}` : ''}`);
     lines.push(`消息额度每天 ${fmtTime(usage.resets_at).slice(-5)} 重置。`);
     lines.push('Token 仅汇总已上报用量，缺失项以「—」或「部分」标注。');
@@ -1923,6 +1927,7 @@ function renderProfile(user, persona, info) {
       <div class="row" id="row-dates"><span>聊天记录</span><span class="row-val">按日期回溯 <span class="chev">›</span></span></div>
       <div class="row"><span>置顶聊天</span><label class="switch-row switch-inline"><input type="checkbox" id="profile-pin" role="switch" aria-label="置顶聊天"><i class="switch" aria-hidden="true"></i></label></div>
       <div class="row"><span>主动联系</span><label class="switch-row switch-inline"><input type="checkbox" id="btn-proactive" role="switch" aria-label="主动联系" aria-busy="true" disabled><i class="switch" aria-hidden="true"></i></label></div>
+      <div class="row"><span>语音回复<small class="voice-setting-hint" id="voice-setting-hint">新回复自动合成，点击播放</small></span><label class="switch-row switch-inline"><input type="checkbox" id="profile-voice" role="switch" aria-label="语音回复" disabled><i class="switch" aria-hidden="true"></i></label></div>
       ${S.debug ? '<div class="row" id="row-relation"><span>后台记忆</span><span class="row-val">任务状态 <span class="chev">›</span></span></div>' : ''}
     </div>
     <div class="dlg-danger">
@@ -1938,6 +1943,7 @@ function renderProfile(user, persona, info) {
   if (S.debug && maintenance) maintenance.onclick = () => openRelation(user, persona);
   q('btn-persona-delete').onclick = () => deletePersona(user, persona);
   bindPin(q('profile-pin'),user,persona);
+  bindVoiceSetting(q('profile-voice'),q('voice-setting-hint'),user,persona);
   const initiative=q('btn-proactive');
   if (initiative) {
     const owner=cacheOwner(),actor=S.account?.csrf_token;
@@ -1963,6 +1969,21 @@ function renderProfile(user, persona, info) {
       };
     }).catch(()=>{initiative.title='主动联系设置暂不可用';initiative.setAttribute('aria-busy','false');});
   }
+}
+
+function bindVoiceSetting(toggle,hint,user,persona){
+  const actor=S.account?.csrf_token,request=S.profileRequest,path=personaScope(user,persona)+'/voice';
+  const current=()=>actor===S.account?.csrf_token && request===S.profileRequest && toggle.isConnected;
+  api(path).then(state=>{
+    if(!current())return;toggle.checked=state.enabled;toggle.disabled=!state.configured;
+    hint.textContent=state.configured?'新回复自动合成，点击播放':'语音服务暂未开启';
+    toggle.onchange=async()=>{
+      const enabled=toggle.checked;toggle.disabled=true;
+      try{const next=await api(path,{method:'PUT',body:JSON.stringify({enabled})});if(current())toggle.checked=next.enabled;toast(next.enabled?'已开启，此后新回复会自动生成语音':'已关闭自动语音，可对单条回复点“听语音”');}
+      catch(error){if(current()){toggle.checked=!enabled;toast(error.message || '设置失败');}}
+      finally{if(current())toggle.disabled=false;}
+    };
+  }).catch(()=>{if(current())hint.textContent='语音设置暂不可用';});
 }
 
 /* ---------- 后台记忆任务（仅调试入口） ---------- */
@@ -2667,7 +2688,7 @@ async function fetchHistory(reset, opts) {
     updateHistoryBar();
     const stamp=list=>JSON.stringify(list.map(m=>[m.id,m.role,m.content,S.showThinking ? m.thinking || '' : '',!!m.rejected,m.rejected || '',!!m.localOnly,
       S.group && m.role==='assistant' ? m.sender_id : '',m.quoted_message?.id,m.quoted_message?.content,m.quoted_message?.role==='assistant' ? m.quoted_message?.sender_id : '',
-      Math.floor(Date.parse(m.created_at)/60000)]));
+      Math.floor(Date.parse(m.created_at)/60000),m.voice?.status,m.voice?.asset?.id,m.attachments?.map(a=>a.id).join(',')]));
     const renderedIds=new Set(Array.from(box.querySelectorAll('.msg[data-id]')).map(el=>el.dataset.id));
     if(S.messages.length && !S.streamEl && box.dataset.scope===scope && renderedIds.size===S.messages.length && stamp(previousMessages)===stamp(S.messages) && S.messages.every(m=>renderedIds.has(String(m.id)))){
       renderReplyStatus();markVisibleChatRead();
@@ -2923,6 +2944,7 @@ function renderMsg(role, content, thinking, id, message = null) {
     el.appendChild(quote);
   }
   if (Number.isSafeInteger(id) && !message?.localOnly) bindMessageActions(el,{...message,id,role,content});
+  mediaComposer.renderVoice(el,{...message,id,role,content});
 
   if (thinking && S.showThinking) {
     el.appendChild(buildThinkBlock(thinking));

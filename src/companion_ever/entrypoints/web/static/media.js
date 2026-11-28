@@ -23,7 +23,7 @@ window.CompanionMedia=(()=>{
       transaction.onabort=transaction.onerror=()=>reject(transaction.error || request.error || new Error('本地附件保存失败'));
     });
   }
-  function init({api,toast,send,identity}){
+  function init({api,toast,send,identity,onCapabilities=()=>{},onVoiceReady=()=>{}}){
     let scope='',owner='',drafts=[],voice=false,settings=null,recording=null,loading=0;
     const urls=new Map();
     const draftKey=()=>`companion-media-draft:${owner}:${scope}`;
@@ -52,7 +52,7 @@ window.CompanionMedia=(()=>{
           button.onclick=async event=>{event.stopPropagation();const actor=identity(),savedScope=scope;try{const url=await source(asset);if(url && actor===identity() && savedScope===scope)openImage(url);}catch(_){if(actor===identity())toast('图片暂时无法加载');}};
         }else if(asset.kind==='audio'){
           const wrap=document.createElement('div');wrap.className='message-audio';
-          const label=document.createElement('span');label.textContent=`语音 ${Math.ceil(asset.duration || 0)}″`;
+          const label=document.createElement('span');label.textContent=asset.generated?'语音回复':`语音 ${Math.ceil(asset.duration || 0)}″`;
           const audio=document.createElement('audio');audio.controls=true;audio.preload='none';audio.setAttribute('aria-label','播放语音');
           source(asset).then(url=>{if(audio.isConnected)audio.src=url;}).catch(()=>{});
           wrap.append(label,audio);
@@ -60,6 +60,52 @@ window.CompanionMedia=(()=>{
           grid.appendChild(wrap);
         }
       }
+    }
+    function renderVoice(parent,message){
+      if(message.role!=='assistant' || !Number.isSafeInteger(message.id) || message.pending || message.localOnly
+          || message.attachments?.some(a=>a.generated) || parent.querySelector('.reply-voice') || (!settings?.tts_enabled && !message.voice))return;
+      const panel=document.createElement('div');panel.className='reply-voice';
+      const button=document.createElement('button');button.type='button';button.className='reply-voice-button';
+      const hint=document.createElement('span');hint.className='reply-voice-error';panel.append(button,hint);parent.appendChild(panel);
+      const actor=identity(),savedScope=scope,mid=message.id;
+      const current=()=>actor===identity() && savedScope===scope && panel.isConnected;
+      let polling=false,playWhenReady=false;
+      function update(state){
+        if(!current())return;
+        message.voice=state;
+        if(state?.status==='ready' && state.asset){
+          panel.replaceChildren();renderAttachments(panel,[state.asset]);onVoiceReady(mid,state.asset);
+          if(playWhenReady)panel.querySelector('audio')?.play().catch(()=>{});
+          return;
+        }
+        const pending=state && ['queued','running'].includes(state.status);
+        button.textContent=pending?'语音生成中…':state?.status==='failed'?'重试语音':'听语音';
+        button.disabled=pending || (state?.status==='failed' && !state.can_retry);
+        hint.textContent=state?.status==='failed' ? state.error || '语音暂不可用，文字回复已保留' : '';
+      }
+      async function poll(){
+        if(polling)return;polling=true;
+        try{
+          for(let i=0;i<45;i++){
+            await new Promise(resolve=>setTimeout(resolve,1500));if(!current())return;
+            const state=await api(`/api/media/replies/${mid}/voice`);if(!current())return;update(state);
+            if(!state || !['queued','running'].includes(state.status))return;
+          }
+          if(current()){button.textContent='查看语音进度';button.disabled=false;}
+        }catch(_){if(current()){button.textContent='查看语音进度';button.disabled=false;}}
+        finally{polling=false;}
+      }
+      button.onclick=async event=>{
+        event.stopPropagation();button.disabled=true;hint.textContent='';playWhenReady=true;
+        try{
+          let state=await api(`/api/media/replies/${mid}/voice`);if(!current())return;
+          if(!state || state.status==='failed')state=await api(`/api/media/replies/${mid}/voice`,{method:'POST'});
+          if(!current())return;update(state);
+          if(state && ['queued','running'].includes(state.status))poll();
+        }catch(error){if(current()){button.textContent='听语音';button.disabled=false;hint.textContent=error.message || '语音暂不可用';}}
+      };
+      // renderMsg attaches its result synchronously after this method returns.
+      queueMicrotask(()=>{if(current()){update(message.voice);if(message.voice && ['queued','running'].includes(message.voice.status))poll();}});
     }
     function render(){
       $('composer-media').replaceChildren();$('composer-media').classList.toggle('hidden',!drafts.length);
@@ -78,7 +124,7 @@ window.CompanionMedia=(()=>{
       $('btn-input-mode').setAttribute('aria-label','切换语音输入');
       try{drafts=JSON.parse(localStorage.getItem(draftKey()) || '[]');if(!Array.isArray(drafts))drafts=[];}catch(_){drafts=[];}
       render();const actor=identity();
-      try{const result=await api('/api/media/config');if(actor===identity())settings=result;}catch(_){if(actor===identity())settings=null;}
+      try{const result=await api('/api/media/config');if(actor===identity()){settings=result;onCapabilities();}}catch(_){if(actor===identity())settings=null;}
     }
     async function addImages(files){
       const actor=identity(),savedScope=scope,savedOwner=owner;
@@ -212,7 +258,7 @@ window.CompanionMedia=(()=>{
     document.addEventListener('visibilitychange',()=>{if(document.hidden)finishRecord(true);});
     window.addEventListener('pagehide',()=>finishRecord(true));
     $('btn-input-mode').innerHTML=voiceIcon;
-    return {setScope,sync,take,prepareEntry,release,renderAttachments,clear,get drafts(){return drafts;}};
+    return {setScope,sync,take,prepareEntry,release,renderAttachments,renderVoice,clear,get drafts(){return drafts;}};
   }
   let zoom=1,x=0,y=0,timer=null,lastTap=null,gesture=null,focusBefore=null;
   const pointers=new Map();

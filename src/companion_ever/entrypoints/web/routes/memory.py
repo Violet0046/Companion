@@ -310,6 +310,7 @@ def list_history(
             message_ids=[m.id for m in messages],
         )
 
+    voices=ctx.services.voice.states(user_id,[m.id for m in messages])
     return [
         MessageOut(
             id=m.id,
@@ -317,6 +318,7 @@ def list_history(
             content=m.content,
             display_content=m.display_content,
             attachments=m.attachments,
+            voice=voices.get(m.id),
             created_at=_s(m.created_at, tz),
             thinking=thinking_map.get(m.id),
             client_message_id=m.client_message_id,
