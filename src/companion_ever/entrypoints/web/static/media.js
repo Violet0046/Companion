@@ -1,8 +1,8 @@
 /* Incoming attachments: local drafts, durable upload IDs, viewer and PCM recording. */
 window.CompanionMedia=(()=>{
   const $=id=>document.getElementById(id), uuid=()=>crypto.randomUUID();
-  const voiceIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9H2v6h3l5 4V5L5 9zm9-3a9 9 0 0 1 0 12m3-15a13 13 0 0 1 0 18"/></svg>';
-  const keyboardIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h1m4 0h1m4 0h1M6 12h1m4 0h1m4 0h1M7 16h10"/></svg>';
+  const voiceIcon='<svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="37"/><path class="composer-symbol" d="m31 35-7 7 7 7a10 10 0 0 0 0-14Z"/><path class="voice-waves" d="M38 31a16 16 0 0 1 0 22M45 22a28 28 0 0 1 0 40"/></svg>';
+  const keyboardIcon='<svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="37"/><path class="composer-symbol" d="M20 26h8v8h-8ZM32 26h8v8h-8ZM44 26h8v8h-8ZM56 26h8v8h-8ZM20 38h8v8h-8ZM32 38h8v8h-8ZM44 38h8v8h-8ZM56 38h8v8h-8ZM30 55h24v8H30Z"/></svg>';
   let opening;
   function db(){return opening ||= new Promise((resolve,reject)=>{
     const request=indexedDB.open('companion-media',1);
@@ -75,7 +75,7 @@ window.CompanionMedia=(()=>{
       if(recording)finishRecord(true);
       owner=newOwner || '';scope=newScope || '';drafts=[];voice=false;
       $('input').classList.remove('hidden');$('btn-record').classList.add('hidden');$('btn-input-mode').innerHTML=voiceIcon;
-      $('media-menu').classList.add('hidden');$('btn-media-menu').setAttribute('aria-expanded','false');
+      $('btn-input-mode').setAttribute('aria-label','切换语音输入');
       try{drafts=JSON.parse(localStorage.getItem(draftKey()) || '[]');if(!Array.isArray(drafts))drafts=[];}catch(_){drafts=[];}
       render();const actor=identity();
       try{const result=await api('/api/media/config');if(actor===identity())settings=result;}catch(_){if(actor===identity())settings=null;}
@@ -148,20 +148,16 @@ window.CompanionMedia=(()=>{
     }
     $('input').addEventListener('input',sync);
     $('btn-media-menu').onclick=()=>{
-      $('input').blur();const open=$('media-menu').classList.toggle('hidden')===false;
-      $('btn-media-menu').setAttribute('aria-expanded',String(open));
+      // Keep this inside the tap: iOS owns the library/camera/files source menu.
+      $('input').blur();$('media-gallery-input').click();
     };
-    for(const kind of ['camera','gallery']){
-      $(`media-${kind}`).onclick=()=>$(`media-${kind}-input`).click();
-      $(`media-${kind}-input`).onchange=event=>{const files=Array.from(event.target.files || []);event.target.value='';$('media-menu').classList.add('hidden');$('btn-media-menu').setAttribute('aria-expanded','false');addImages(files);};
-    }
-    $('input').addEventListener('focus',()=>{$('media-menu').classList.add('hidden');$('btn-media-menu').setAttribute('aria-expanded','false');});
+    $('media-gallery-input').onchange=event=>{const files=Array.from(event.target.files || []);event.target.value='';addImages(files);};
     $('btn-input-mode').onclick=async()=>{
       if(!voice && !settings?.audio_enabled){toast('语音识别尚未配置或已关闭，图片和文字可正常发送');return;}
       voice=!voice;$('input').classList.toggle('hidden',voice);$('btn-record').classList.toggle('hidden',!voice);
       $('btn-input-mode').innerHTML=voice?keyboardIcon:voiceIcon;$('btn-input-mode').setAttribute('aria-label',voice?'切换文字输入':'切换语音输入');
       if(voice)$('input').blur();else $('input').focus({preventScroll:true});
-      $('media-menu').classList.add('hidden');sync();
+      sync();
     };
     async function startRecord(event){
       if(recording || !voice)return;

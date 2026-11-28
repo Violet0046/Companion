@@ -269,17 +269,15 @@ body {
 }
 .composer-row { display: flex; align-items: flex-end; gap: 8px; }
 .composer-row #input { min-width: 0; }
-.composer-icon { flex: 0 0 34px; height: 42px; padding: 5px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 32px; display: grid; place-items: center; }
-.composer-icon svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.composer-icon { flex: 0 0 40px; height: 44px; padding: 4px; border: 0; background: transparent; color: var(--text); font: inherit; display: grid; place-items: center; }
+.composer-icon svg { width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; }
+.composer-icon .composer-symbol { fill: currentColor; stroke: none; }
+.composer-icon .voice-waves { stroke-width: 5.2; stroke-linecap: butt; }
 .record-button { flex: 1; min-width: 0; height: 44px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--text); font: inherit; font-weight: 500; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .record-button:active { background: var(--surface-2); }
 .composer-send-row { display: flex; justify-content: flex-end; padding-top: 6px; }
 #btn-send { border: 0; border-radius: 10px; background: var(--bubble-me); color: white; font: inherit; font-size: 14px; padding: 6px 18px; }
 #btn-send:disabled { opacity: .45; }
-.media-menu { display: flex; gap: 24px; padding: 20px 4px 8px; }
-.media-menu button { display: flex; flex-direction: column; align-items: center; gap: 7px; background: transparent; border: 0; color: var(--text-dim); font: inherit; font-size: 13px; }
-.media-menu button span { display: grid; place-items: center; width: 56px; height: 52px; border-radius: 13px; background: var(--surface); font-size: 30px; color: var(--text); }
-.media-menu svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
 .composer-media { display: flex; gap: 10px; padding: 6px 5px 10px; overflow-x: auto; }
 .draft-media { position: relative; flex: 0 0 72px; height: 72px; }
 .draft-remove { position: absolute; right: -4px; top: -5px; width: 23px; height: 23px; padding: 0; border: 2px solid var(--bg); border-radius: 50%; background: #555; color: white; font-size: 17px; line-height: 18px; }
