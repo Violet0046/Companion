@@ -107,7 +107,7 @@ HTTPS 部署保持 `COMPANION_WEB_SECURE_COOKIE=1`；反向代理时可将 `COMP
 
 新建角色使用独立随机 ID，显示名不再作为身份。原有角色沿用不可变的旧标识，保持历史、通知定位和缓存兼容；彻底删除后同名新建会分配全新 ID，不继承旧聊天、群成员身份或记忆。旧任务使用原 ID 和原执行凭据，不能写入新角色。CLI 的 `--persona` 可输入有效角色的名字或内部 ID，仅在命令入口解析；后台任务和 Web 请求始终使用精确 ID。
 
-启动时自动迁移至数据库版本 17；有用户数据时先生成 `.bak-before-role-identity-*` 备份。服务端数据删除完成后接口才返回成功，不增加后台删除队列，也无需等待旧模型调用结束。
+角色内部 ID 与置顶字段在数据库版本17引入，当前程序自动升级至版本18；升级角色身份字段前生成 `.bak-before-role-identity-*` 备份，升级附件表前生成 `.bak-before-media-*` 备份。服务端数据删除完成后接口才返回成功，不增加后台删除队列，也无需等待旧模型调用结束。
 
 ## 群聊、引用与角色主动联系
 
@@ -250,7 +250,17 @@ git pull --ff-only
 .venv/bin/python -m pip install -e .
 ```
 
-保留服务器原有 `.env` 与数据库，按模板检查新增配置，不用示例配置覆盖私人配置。当前 schema v16，启动时执行需要的迁移；升级路径在改动数据库前创建一致性备份，旧代码不应直接打开更高版本数据库。
+依赖安装成功后再重启服务。按 `tongxing.service` 部署的服务器可执行：
+
+```bash
+systemctl restart tongxing
+curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/api/health
+systemctl is-active tongxing
+```
+
+健康检查应返回 JSON，服务状态应为 `active`。图片消息新增了 Pillow 依赖（导入名为 `PIL`），更新代码后须执行上述依赖安装步骤。如果应用因 `ModuleNotFoundError: No module named 'PIL'` 启动失败并导致 nginx 返回502，在项目目录重新执行 `.venv/bin/python -m pip install -e .`，安装成功后重启即可；启动报错可用 `journalctl -u tongxing -n 70 --no-pager` 查看。
+
+保留服务器原有 `.env` 与数据库，按模板检查新增配置，不用示例配置覆盖私人配置。当前 schema v18，启动时执行需要的迁移；升级路径在改动数据库前创建一致性备份，旧代码不应直接打开更高版本数据库。
 
 `maintain backup` 使用 SQLite 备份接口，将已提交的 WAL 内容一起保存，并检查完整性与外键；输出位于原数据库旁的 `.bak-...` 文件。服务运行时不要删除 `.db-wal`、`.db-shm`，也不要仅复制主 `.db` 作为完整备份。
 
