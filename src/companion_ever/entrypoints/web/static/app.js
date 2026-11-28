@@ -428,14 +428,7 @@ function setTyping(on) {
   updateContinueButton();
 }
 
-/**
- * 发送看门狗。
- *
- * 以前发完消息要把发送按钮置灰（等回复），但如果这期间
- * **WebSocket 断了**，就永远等不到 'done' → 按钮永久变灰，
- * 能打字但发不出去，只能关掉页面重进。
- * 现在：连接断开 / 服务端不回 / 超时，三条路都会把按钮恢复。
- */
+/** 回复等待超时后恢复连接与回复状态。 */
 const SEND_WATCHDOG_MS = 120000;
 
 function startSendWatchdog() {
@@ -444,7 +437,6 @@ function startSendWatchdog() {
     S.sendTimer = null;
     if (S.sending) {
       S.sending = false;
-      $('btn-send').disabled = false;
       setTyping(false);
       recoverReply(true);
     }
@@ -458,8 +450,6 @@ function stopSendWatchdog() {
 /** 恢复"可以发送"的状态（连接断了 / 出错了 / 超时了都走这里） */
 function resetSending() {
   S.sending = false;
-  const btn = $('btn-send');
-  if (btn) btn.disabled = false;
   stopSendWatchdog();
   setTyping(false);
 }
@@ -3610,7 +3600,6 @@ function handleWs(m) {
       S.streamEl = null;
       S.streamThinking = '';
       S.sending = false;
-      $('btn-send').disabled = false;
       stopSendWatchdog();
       setTyping(false);
       updateJumpButton();
@@ -3629,7 +3618,6 @@ function handleWs(m) {
       renderReplyStatus();
       if (S.streamEl) { S.streamEl.remove(); S.streamEl = null; }
       S.sending = false;
-      $('btn-send').disabled = false;
       stopSendWatchdog();
       setTyping(false);
       if (m.generation_id) recoverReply(true);
@@ -3735,7 +3723,6 @@ function send() {
   input.value = '';
   input.style.height = 'auto';
   clearComposerContext();
-  mediaComposer.sync();
 
   const pending = readOutbox();
   pending[requestId] = context.quoted_message_id || context.mentions.length || context.media_drafts.length ? {content:text,...context} : text;
@@ -3748,7 +3735,6 @@ function send() {
   // Retry the durable receipt over HTTP with the same idempotency key.
   setTimeout(()=>{ if (S.latestClientMessageId===requestId && readOutbox()[requestId]) recoverReply(true); },1500);
   S.sending = true;
-  $('btn-send').disabled = false;
   updateContinueButton();
   scrollBottom();
   // 键盘弹起时视口会变小，待底部重新滚动，避免新消息被掩住
@@ -3760,7 +3746,6 @@ function send() {
 
 /* ---------- 事件绑定 ---------- */
 
-$('btn-send').onclick = send;
 $('btn-group-continue').onclick=continueGroup;
 $('usage-refresh').onclick = refreshUsage;
 $('btn-search').onclick = openSearch;

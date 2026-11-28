@@ -28,10 +28,6 @@ window.CompanionMedia=(()=>{
     const urls=new Map();
     const draftKey=()=>`companion-media-draft:${owner}:${scope}`;
     function persist(){if(owner && scope)localStorage.setItem(draftKey(),JSON.stringify(drafts));}
-    function sync(){
-      $('composer-send-row').classList.toggle('hidden',!drafts.length && !$('input').value.trim());
-      $('btn-send').disabled=!!loading;
-    }
     async function source(asset){
       const actor=identity();
       if(asset.url && /^\/api\/media\/[a-f0-9]{32}\/file(?:\?thumbnail=1)?$/.test(asset.url))return asset.url;
@@ -115,7 +111,6 @@ window.CompanionMedia=(()=>{
         remove.onclick=()=>{drafts=drafts.filter(d=>d.key!==item.key);persist();render();store('delete',item.key).catch(()=>{});};
         tile.appendChild(remove);$('composer-media').appendChild(tile);
       }
-      sync();
     }
     async function setScope(newOwner,newScope){
       if(recording)finishRecord(true);
@@ -128,7 +123,7 @@ window.CompanionMedia=(()=>{
     }
     async function addImages(files){
       const actor=identity(),savedScope=scope,savedOwner=owner;
-      loading++;sync();
+      loading++;
       try{
         for(const file of files){
           if(drafts.filter(d=>d.kind==='image').length>=4){toast('一次最多选择4张图片');break;}
@@ -150,7 +145,7 @@ window.CompanionMedia=(()=>{
           drafts.push(item);persist();render();
         }
       }catch(error){toast(error?.message || '无法选择图片');}
-      finally{loading--;sync();}
+      finally{loading--;}
     }
     async function prepareEntry(entry,params){
       if(!entry.media_drafts?.length)return entry;
@@ -192,7 +187,6 @@ window.CompanionMedia=(()=>{
       for(const key of Object.keys(localStorage))if(key.startsWith('companion-media-draft:'))localStorage.removeItem(key);
       return store('clear').catch(()=>{});
     }
-    $('input').addEventListener('input',sync);
     $('btn-media-menu').onclick=()=>{
       // Keep this inside the tap: iOS owns the library/camera/files source menu.
       $('input').blur();$('media-gallery-input').click();
@@ -203,7 +197,6 @@ window.CompanionMedia=(()=>{
       voice=!voice;$('input').classList.toggle('hidden',voice);$('btn-record').classList.toggle('hidden',!voice);
       $('btn-input-mode').innerHTML=voice?keyboardIcon:voiceIcon;$('btn-input-mode').setAttribute('aria-label',voice?'切换文字输入':'切换语音输入');
       if(voice)$('input').blur();else $('input').focus({preventScroll:true});
-      sync();
     };
     async function startRecord(event){
       if(recording || !voice)return;
@@ -258,7 +251,7 @@ window.CompanionMedia=(()=>{
     document.addEventListener('visibilitychange',()=>{if(document.hidden)finishRecord(true);});
     window.addEventListener('pagehide',()=>finishRecord(true));
     $('btn-input-mode').innerHTML=voiceIcon;
-    return {setScope,sync,take,prepareEntry,release,renderAttachments,renderVoice,clear,get drafts(){return drafts;}};
+    return {setScope,take,prepareEntry,release,renderAttachments,renderVoice,clear,get drafts(){return drafts;}};
   }
   let zoom=1,x=0,y=0,timer=null,lastTap=null,gesture=null,focusBefore=null;
   const pointers=new Map();

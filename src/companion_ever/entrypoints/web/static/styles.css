@@ -275,9 +275,6 @@ body {
 .composer-icon .voice-waves { stroke-width: 5.2; stroke-linecap: butt; }
 .record-button { flex: 1; min-width: 0; height: 44px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--text); font: inherit; font-weight: 500; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .record-button:active { background: var(--surface-2); }
-.composer-send-row { display: flex; justify-content: flex-end; padding-top: 6px; }
-#btn-send { border: 0; border-radius: 10px; background: var(--bubble-me); color: white; font: inherit; font-size: 14px; padding: 6px 18px; }
-#btn-send:disabled { opacity: .45; }
 .composer-media { display: flex; gap: 10px; padding: 6px 5px 10px; overflow-x: auto; }
 .draft-media { position: relative; flex: 0 0 72px; height: 72px; }
 .draft-remove { position: absolute; right: -4px; top: -5px; width: 23px; height: 23px; padding: 0; border: 2px solid var(--bg); border-radius: 50%; background: #555; color: white; font-size: 17px; line-height: 18px; }
@@ -328,15 +325,6 @@ body {
 }
 #input:focus { outline: none; border-color: var(--accent-dim); }
 #input::placeholder { color: var(--text-muted); }
-
-.send-btn {
-  flex: 0 0 auto; width: 42px; height: 42px; border-radius: 50%;
-  border: none; background: var(--bubble-me);
-  color: #fff; display: grid; place-items: center; cursor: pointer;
-  transition: transform .12s, opacity .15s;
-}
-.send-btn:active { transform: scale(.9); }
-.send-btn:disabled { opacity: .35; cursor: default; }
 
 .session-btn {
   width: 100%; margin-top: 5px; padding: 5px;
