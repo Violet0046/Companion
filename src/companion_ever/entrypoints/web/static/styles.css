@@ -937,6 +937,16 @@ body {
 .dlg-label { font-size: 13px; font-weight: 600; color: var(--text-dim); margin: 14px 0 6px; }
 .dlg-label:first-child { margin-top: 0; }
 .dlg-hint { font-size: 12px; color: var(--text-muted); margin: -2px 0 8px; }
+.dlg-form-error { color: var(--accent); font-size: 13px; line-height: 1.5; margin: 8px 0; }
+#dialog-persona { top: var(--vv-top,0px); bottom: auto; height: var(--app-h,100dvh); }
+#dialog-persona .dlg-card { max-height: 92%; }
+#dialog-persona .dlg-body { min-height: 0; }
+#dialog-persona .dlg-head, #dialog-persona .dlg-foot { flex-shrink: 0; }
+#dialog-persona .dlg-btn { min-height: 44px; font-weight: 600; white-space: nowrap; }
+#dialog-persona .dlg-btn:disabled { opacity: .5; cursor: default; }
+@media (pointer: coarse) {
+  #dialog-persona .dlg-textarea, #dialog-persona .chip-entry { font-size: 16px; }
+}
 
 .dlg-input, .dlg-textarea {
   width: 100%; font: inherit; font-size: 14px; color: var(--text);

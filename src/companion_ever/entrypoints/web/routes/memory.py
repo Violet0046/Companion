@@ -158,6 +158,7 @@ def persona_summary(
         user_id=user_id,
         persona_id=persona_id,
         persona_basics=basics,
+        definition_revision=row['revision'] if row else 0,
         blocks=blocks,
         note_count=len(notes),
         message_count=ctx.services.conversation.count(user_id, persona_id),

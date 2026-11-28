@@ -61,6 +61,7 @@ TEMPLATE_FIELDS: list[dict] = [
     {"key": "values", "label": "价值观", "type": "list"},
     {"key": "avoid", "label": "不会做的事", "type": "list"},
     {"key": "habits", "label": "习惯", "type": "list"},
+    {"key": "additional_settings", "label": "补充设定", "type": "text"},
 ]
 
 # 设定里可以用 {user} 引用当前用户——服务端替换成实际 user_id。

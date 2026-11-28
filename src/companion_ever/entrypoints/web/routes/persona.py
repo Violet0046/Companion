@@ -1,8 +1,9 @@
-"""entrypoints/web/routes/persona.py — 角色的创建、删除（停用）与恢复。
+"""角色的创建、设定编辑、删除（停用）与恢复。
 
 前端"新建角色"与角色资料面板用：
 - GET    /api/persona-templates                 模板列表 + 自定义表单字段描述
 - POST   /api/persona/{user}                    创建（用模板或自己填的 JSON）
+- GET/PUT /api/persona/{user}/{persona}/definition 读取、修改设定（检查版本）
 - DELETE /api/persona/{user}/{persona}          删除（= 停用：撤销访问，保留数据）
 - POST   /api/persona/{user}/{persona}/restore  恢复已删除的角色
 - GET    /api/archived-personas/{user}          已删除的角色清单
@@ -15,7 +16,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
-from companion_ever.entrypoints.web.schemas import PersonaCreateIn
+from companion_ever.characters.service import PersonaEditConflict
+from companion_ever.entrypoints.web.schemas import PersonaCreateIn, PersonaEditIn
 
 router = APIRouter()
 
@@ -30,6 +32,8 @@ def _fail(exc: Exception) -> HTTPException:
     """业务异常 → HTTP 状态码。"""
     if isinstance(exc, PermissionError):
         return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, PersonaEditConflict):
+        return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, LookupError):
         return HTTPException(status_code=404, detail=str(exc))
     if isinstance(exc, KeyError):
@@ -61,6 +65,24 @@ def create_persona(
     except Exception as exc:
         raise _fail(exc)
     return {"user_id": user_id, "persona_id": persona_id, "status": "created"}
+
+
+@router.get('/api/persona/{user_id}/{persona_id}/definition')
+def get_definition(request: Request, user_id: str, persona_id: str) -> dict:
+    ctx, _ = _ctx_and_cfg(request)
+    try:
+        return ctx.services.persona.definition_for_edit(user_id, persona_id)
+    except (ValueError, PermissionError, LookupError) as exc:
+        raise _fail(exc)
+
+
+@router.put('/api/persona/{user_id}/{persona_id}/definition')
+def update_definition(request: Request, user_id: str, persona_id: str, payload: PersonaEditIn) -> dict:
+    ctx, _ = _ctx_and_cfg(request)
+    try:
+        return ctx.services.persona.update_definition(user_id, persona_id, payload.fields, payload.revision)
+    except (ValueError, PermissionError, LookupError) as exc:
+        raise _fail(exc)
 
 
 @router.delete("/api/persona/{user_id}/{persona_id}")

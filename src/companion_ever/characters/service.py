@@ -8,7 +8,7 @@ import uuid
 from companion_ever.characters.access import Authorizer
 from companion_ever.characters.repository import PersonaRepo
 from companion_ever.characters.templates import (
-    TEMPLATE_FIELDS, USER_PLACEHOLDER, build_definition, template_cards)
+    TEMPLATE_FIELDS, USER_PLACEHOLDER, _substitute_user, build_definition, template_cards)
 from companion_ever.infrastructure.database.connection import transaction
 from companion_ever.characters.users import UserRepo
 
@@ -20,6 +20,19 @@ def _basics_of(content: str) -> dict:
     except (ValueError, TypeError):
         return {'_raw': content}
     return parsed if isinstance(parsed, dict) else {'_raw': content}
+
+
+class PersonaEditConflict(ValueError):
+    """The editor must reload a definition changed by another request."""
+
+
+def _validate_name(name: str) -> str:
+    if not isinstance(name, str):
+        raise ValueError('请输入角色名')
+    name = name.strip()
+    if not name or len(name) > 60 or ',' in name:
+        raise ValueError('角色名须为1至60个字符，不能包含逗号')
+    return name
 
 
 class PersonaService:
@@ -64,8 +77,7 @@ class PersonaService:
 
     def create_named(self, user_id, name, definition=None, template_id=None):
         """Public creation separates the chosen name from the immutable storage ID."""
-        name=name.strip()
-        if not name or len(name)>60 or ',' in name:raise ValueError('角色名须为1至60个字符，不能包含逗号')
+        name = _validate_name(name)
         with transaction(self.persona_repo.conn):
             if not self.user_repo.exists(user_id):raise PermissionError('用户不存在')
             existing=self.persona_repo.conn.execute('SELECT persona_id FROM persona_definition WHERE user_id=? AND display_name=? AND is_archived=0',(user_id,name)).fetchone()
@@ -104,8 +116,36 @@ class PersonaService:
             self.authorizer.require_persona(user_id, persona_id)
             current = self.persona_repo.get(user_id, persona_id)
             if expected_revision is not None and (current is None or current['revision'] != expected_revision):
-                raise ValueError('角色状态或设定已改变，拒绝旧编辑结果')
+                raise PersonaEditConflict('角色设定已更新，请重新打开修改页面后再保存')
             return self.persona_repo.put(user_id, persona_id, content)
+
+    def definition_for_edit(self, user_id: str, persona_id: str) -> dict:
+        row = self.get_definition(user_id, persona_id)
+        if row is None:
+            raise LookupError('角色设定不存在')
+        fields = _basics_of(row['content'])
+        fields['name'] = row['display_name']
+        return {'user_id': user_id, 'persona_id': persona_id,
+                'revision': row['revision'], 'fields': fields}
+
+    def update_definition(self, user_id: str, persona_id: str, fields: dict, revision: int) -> dict:
+        name = _validate_name(fields.get('name'))
+        definition = _substitute_user({**fields, 'name': name}, self.user_repo.display_name(user_id))
+        # A name remains literal even if it contains the optional {user} placeholder.
+        definition['name'] = name
+        content = json.dumps(definition, ensure_ascii=False, allow_nan=False)
+        with transaction(self.persona_repo.conn):
+            self.authorizer.require_persona(user_id, persona_id)
+            duplicate = self.persona_repo.conn.execute(
+                'SELECT 1 FROM persona_definition WHERE user_id=? AND display_name=? '
+                'AND persona_id!=? AND is_archived=0', (user_id, name, persona_id)).fetchone()
+            if duplicate:
+                raise ValueError('同名角色已存在，请使用其他名字')
+            self.set_definition(user_id, persona_id, content, expected_revision=revision)
+            self.persona_repo.conn.execute(
+                'UPDATE persona_definition SET display_name=? WHERE user_id=? AND persona_id=? AND is_archived=0',
+                (name, user_id, persona_id))
+            return self.definition_for_edit(user_id, persona_id)
 
     def deactivate(self, user_id: str, persona_id: str) -> None:
         """撤销访问并使旧执行失效；钩子必须使用同一连接事务且不能调用模型。"""

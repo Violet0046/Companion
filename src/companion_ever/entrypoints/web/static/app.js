@@ -181,12 +181,16 @@ let convsLoad = null;
 let accessCacheCleanup = Promise.resolve();
 
 function rememberPersona(user, persona, info) {
+  const current = S.summaries[pkey(user,persona)];
+  if ((current?.definition_revision || 0) > (info.definition_revision || 0)) return current;
   S.summaries[pkey(user,persona)] = info;
-  if(user!==cacheOwner())return;
-  const {persona_basics,message_count,note_count,session_count} = info;
-  conversationCache.put(cacheOwner(),personaScope(user,persona),{
-    info:{persona_basics,message_count,note_count,session_count},
-  });
+  if(user===cacheOwner()) {
+    const {persona_basics,definition_revision,message_count,note_count,session_count} = info;
+    conversationCache.put(cacheOwner(),personaScope(user,persona),{
+      info:{persona_basics,definition_revision,message_count,note_count,session_count},
+    });
+  }
+  return info;
 }
 
 function cacheChatWindow() {
@@ -490,7 +494,10 @@ async function fetchConv(p) {
   }
   if (sum.status === 'fulfilled') {
     item.summary = sum.value;
-    if(actor===S.account?.csrf_token && allPersonas().some(x=>x.user===p.user && x.persona===p.persona))rememberPersona(p.user,p.persona,sum.value);
+    if(actor===S.account?.csrf_token && allPersonas().some(x=>x.user===p.user && x.persona===p.persona)) {
+      item.summary = rememberPersona(p.user,p.persona,sum.value);
+      item.name = item.summary.persona_basics?.name || personaName(p.user,p.persona);
+    }
   } else {
     console.error('角色汇总加载失败', p, sum.reason);
   }
@@ -691,7 +698,7 @@ async function runArchivedAction(kind) {
 
 /* ---------- 新建 / 删除角色 ---------- */
 
-const PF = { fields: [], templates: [], activeTemplate: '' };
+const PF = { fields: [], templates: [], activeTemplate: '', session: null };
 
 function closeCreateMenu(focus=false) {
   $('create-menu').classList.add('hidden');
@@ -708,18 +715,88 @@ function toggleCreateMenu() {
   }
 }
 
-function openCreatePersona() {
+function beginPersonaForm(target = null) {
   closeCreateMenu();
   const dlg = $('dialog-persona');
-  if (!dlg) return;
-  dlg.classList.remove('hidden');
+  const session = {target, actor:S.account?.csrf_token, user:target?.user || S.user,
+    ready:false, busy:false, original:{}, revision:null};
+  PF.session = session;
   PF.activeTemplate = '';
-  api('/api/persona-templates').then((data) => {
+  PF.fields = [];
+  $('persona-form-title').textContent = target ? '修改设定' : '新建角色';
+  $('persona-template-options').classList.toggle('hidden', !!target);
+  $('persona-edit-hint').classList.toggle('hidden', !target);
+  $('persona-form-error').classList.add('hidden');
+  $('persona-form-error').textContent = '';
+  $('pf-fields').innerHTML = '<div class="empty">载入设定中…</div>';
+  $('tpl-list').innerHTML = '';
+  $('btn-persona-save').textContent = target ? '保存' : '创建';
+  $('btn-persona-save').disabled = true;
+  $('btn-persona-cancel').disabled = false;
+  dlg.classList.remove('hidden');
+  dlg.querySelector('.dlg-body').scrollTop = 0;
+  return session;
+}
+
+function currentPersonaForm(session) {
+  return PF.session === session && session.actor === S.account?.csrf_token;
+}
+
+function closePersonaDialog(force = false) {
+  if (PF.session?.busy && !force) return;
+  if (document.activeElement && $('dialog-persona').contains(document.activeElement)) document.activeElement.blur();
+  PF.session = null;
+  $('dialog-persona').classList.add('hidden');
+  $('pf-fields').innerHTML = '';
+}
+
+async function openCreatePersona() {
+  const session = beginPersonaForm();
+  try {
+    const data = await api('/api/persona-templates');
+    if (!currentPersonaForm(session)) return;
     PF.fields = data.fields || [];
     PF.templates = data.templates || [];
     renderTemplateCards();
     renderPersonaFields();
-  }).catch((e) => { toast('拿不到角色模板：' + e.message); });
+    session.ready = true;
+    $('btn-persona-save').disabled = false;
+  } catch (error) {
+    if (currentPersonaForm(session)) showPersonaFormError('拿不到角色模板：' + error.message);
+  }
+}
+
+async function openEditPersona(user, persona) {
+  const session = beginPersonaForm({user,persona});
+  try {
+    const [data, definition] = await Promise.all([
+      api('/api/persona-templates'), api(personaScope(user,persona) + '/definition'),
+    ]);
+    if (!currentPersonaForm(session)) return;
+    session.original = definition.fields;
+    session.revision = definition.revision;
+    // Keep imported fields with unusual types intact instead of coercing them.
+    PF.fields = (data.fields || []).filter(field => {
+      const value = definition.fields[field.key];
+      return value == null || typeof value === 'string'
+        || (field.type === 'list' && Array.isArray(value) && value.every(item => typeof item === 'string'));
+    }).map(field => ({...field, required:field.key === 'name'}));
+    if (typeof definition.fields._raw === 'string') {
+      PF.fields.push({key:'_raw',label:'原有设定',type:'text'});
+    }
+    renderPersonaFields();
+    fillPersonaFields(definition.fields);
+    session.ready = true;
+    $('btn-persona-save').disabled = false;
+  } catch (error) {
+    if (currentPersonaForm(session)) showPersonaFormError('读取设定失败：' + error.message);
+  }
+}
+
+function showPersonaFormError(message) {
+  const error = $('persona-form-error');
+  error.textContent = message;
+  error.classList.remove('hidden');
 }
 
 function renderTemplateCards() {
@@ -771,11 +848,18 @@ function pickTemplate(id) {
   document.querySelectorAll('#tpl-list .tpl-card').forEach((el) => {
     el.classList.toggle('is-active', el.dataset.tpl === id);
   });
-  const values = templateValues(PF.fields, tpl.fields || {});
+  fillPersonaFields(tpl.fields || {});
+}
+
+function fillPersonaFields(definition) {
+  const values = templateValues(PF.fields, definition);
   PF.fields.forEach((f) => {
     const el = $('pf-' + f.key);
     if (!el) return;
-    if (f.type === 'list') setChips(el, values[f.key]);
+    if (f.type === 'list') {
+      const value = definition[f.key];
+      setChips(el, typeof value === 'string' ? splitEntries(value) : values[f.key]);
+    }
     else { el.value = values[f.key]; autoGrow(el); }
   });
 }
@@ -871,32 +955,106 @@ function collectPersonaDefinition() {
   PF.fields.forEach((f) => {
     const el = $('pf-' + f.key);
     if (!el) return;
-    values[f.key] = f.type === 'list' ? chipValues(el) : (el.value || '');
+    if (f.type === 'list') {
+      values[f.key] = chipValues(el).concat(splitEntries(el.querySelector('.chip-entry').value));
+    } else values[f.key] = el.value || '';
   });
-  return buildDefinition(PF.fields, values);
+  const definition = {...(PF.session?.original || {})};
+  PF.fields.forEach(field => delete definition[field.key]);
+  return {...definition, ...buildDefinition(PF.fields, values)};
 }
 
 async function savePersona() {
+  const session = PF.session;
+  if (!session || !currentPersonaForm(session) || !session.ready || session.busy) return;
   const definition = collectPersonaDefinition();
   if (!definition.name) { toast('给角色起个名字'); return; }
-  if (!definition.identity) { toast('写一句这个角色是谁'); return; }
+  if (!session.target && !definition.identity) { toast('写一句这个角色是谁'); return; }
   // 表单提交显示名；服务器生成独立的不可变角色 ID。
   const personaId = String(definition.name).trim();
   if (personaId.includes(',')) { toast('名字里不能有逗号'); return; }
-  const user = S.user;
+  const user = session.user;
+  session.busy = true;
+  $('btn-persona-save').disabled = true;
+  $('btn-persona-cancel').disabled = true;
+  $('btn-persona-save').textContent = session.target ? '保存中…' : '创建中…';
+  $('persona-form-error').classList.add('hidden');
   try {
+    if (session.target) {
+      const result = await api(personaScope(user,session.target.persona) + '/definition', {
+        method:'PUT', body:JSON.stringify({fields:definition,revision:session.revision}),
+      });
+      if (!currentPersonaForm(session)) return;
+      applyPersonaDefinition(user, session.target.persona, result);
+      closePersonaDialog(true);
+      toast('设定已保存');
+      return;
+    }
     const created=await api(`/api/persona/${enc(user)}`, {
       method: 'POST',
       body: JSON.stringify({ persona_id: personaId, definition: JSON.stringify(definition) }),
     });
-    $('dialog-persona').classList.add('hidden');
+    if (!currentPersonaForm(session)) return;
+    closePersonaDialog(true);
     toast('角色已创建');
     await loadUsers();
+    if (session.actor !== S.account?.csrf_token) return;
     await loadConvs();
+    if (session.actor !== S.account?.csrf_token) return;
     renderContacts();
     await openChat(user, created.persona_id);
   } catch (e) {
-    toast('创建失败：' + e.message);
+    if (currentPersonaForm(session)) showPersonaFormError((session.target ? '保存失败：' : '创建失败：') + e.message);
+  } finally {
+    session.busy = false;
+    if (currentPersonaForm(session)) {
+      $('btn-persona-save').disabled = false;
+      $('btn-persona-cancel').disabled = false;
+      $('btn-persona-save').textContent = session.target ? '保存' : '创建';
+    }
+  }
+}
+
+function applyPersonaDefinition(user, persona, definition) {
+  S.usersRequest = (S.usersRequest || 0) + 1;
+  S.convsRequest = (S.convsRequest || 0) + 1;
+  S.profileRequest = (S.profileRequest || 0) + 1;
+  const owner = S.users.find(item => item.id === user);
+  if (owner) {
+    owner.persona_names = {...owner.persona_names, [persona]:definition.fields.name};
+  }
+  const info = rememberPersona(user,persona,{
+    ...(S.summaries[pkey(user,persona)] || conversationCache.peek(cacheOwner(),personaScope(user,persona))?.info || {}),
+    persona_basics:definition.fields, definition_revision:definition.revision,
+  });
+  for (const item of S.convs) {
+    if (item.user === user && item.persona === persona) {
+      item.name = definition.fields.name;
+      item.summary = info;
+    }
+    if (item.group_id) {
+      const scope = `/api/groups/${item.group_id}`;
+      const group = conversationCache.peek(cacheOwner(),scope)?.group;
+      const member = group?.members?.find(member => member.persona_id === persona);
+      if (member) {
+        member.name = definition.fields.name;
+        conversationCache.put(cacheOwner(),scope,{group});
+      }
+    }
+  }
+  const groupMember = S.group?.members?.find(member => member.persona_id === persona);
+  if (groupMember) groupMember.name = definition.fields.name;
+  if (S.user === user && S.persona === persona && !S.group) {
+    S.info = info;
+    S.personaTitle = definition.fields.name;
+    $('btn-avatar').textContent = S.personaTitle.slice(0,1);
+    setTyping(S.typing);
+  }
+  renderContacts();
+  renderConvs();
+  renderProfileIfOpen(user,persona);
+  if (S.memoryPersona?.user === user && S.memoryPersona.persona === persona) {
+    $('memory-title').textContent = definition.fields.name + '的记忆';
   }
 }
 
@@ -1709,7 +1867,7 @@ async function openProfile(user, persona) {
   try {
     const info = await api(scope);
     if(!current())return;
-    fresh=true;rememberPersona(user,persona,info);updateProfileInfo(persona,info);
+    fresh=true;updateProfileInfo(persona,rememberPersona(user,persona,info));
   } catch (e) {
     if(current() && [403,404].includes(e.status)){
       conversationCache.remove(owner,scope);delete S.summaries[pkey(user,persona)];
@@ -1719,6 +1877,8 @@ async function openProfile(user, persona) {
 }
 
 function updateProfileInfo(persona, info) {
+  const known = S.summaries[pkey(S.profilePersona?.user,persona)];
+  if ((known?.definition_revision || 0) > (info.definition_revision || 0)) info = known;
   const field=id=>$('profile-body').querySelector('#'+id);
   if(!field('profile-name'))return;
   const name=info.persona_basics?.name || personaName(S.profilePersona?.user,persona),tag=info.persona_basics?.tag || info.persona_basics?.description || '';
@@ -1747,6 +1907,7 @@ function renderProfile(user, persona, info) {
     </div>
     <div class="group">
       <div class="row" id="row-chat"><span>继续聊天</span><span class="row-val">现在就开始 <span class="chev">›</span></span></div>
+      <div class="row" id="row-edit-persona"><span>修改设定</span><span class="row-val"><span class="chev">›</span></span></div>
       <div class="row" id="row-memory"><span>TA 的记忆</span><span class="row-val"><span id="profile-memory-count">${info?.note_count==null ? '' : info.note_count+' 条 '}</span><span class="chev">›</span></span></div>
       <div class="row" id="row-dates"><span>聊天记录</span><span class="row-val">按日期回溯 <span class="chev">›</span></span></div>
       <div class="row"><span>置顶聊天</span><label class="switch-row switch-inline"><input type="checkbox" id="profile-pin" role="switch" aria-label="置顶聊天"><i class="switch" aria-hidden="true"></i></label></div>
@@ -1759,6 +1920,7 @@ function renderProfile(user, persona, info) {
   `;
   const q = (id) => body.querySelector('#' + id);
   q('row-chat').onclick = () => openChat(user, persona);
+  q('row-edit-persona').onclick = () => openEditPersona(user, persona);
   q('row-memory').onclick = () => openMemory(user, persona);
   q('row-dates').onclick = () => openCalendar(user, persona);
   const maintenance = q('row-relation');
@@ -1803,7 +1965,7 @@ async function openRelation(user, persona) {
   let info = null;
   try {
     info = await api(`/api/persona/${enc(user)}/${enc(persona)}`);
-    S.summaries[pkey(user, persona)] = info;
+    info = rememberPersona(user,persona,info);
   } catch (e) { /* ignore */ }
   renderRelationPage(user, persona, info);
 }
@@ -1872,7 +2034,7 @@ async function refreshFactSummaries(user,persona) {
     const result = await api(`/api/persona/${enc(user)}/${enc(persona)}/summaries/refresh`, {method:'POST'});
     toast(result.status === 'unchanged' ? '事实没有变化，摘要已是最新' : '开始更新摘要，你可以继续聊天',2500);
     const info = await api(`/api/persona/${enc(user)}/${enc(persona)}`);
-    S.summaries[key] = info; renderRelationIfOpen(user,persona); renderProfileIfOpen(user,persona);
+    rememberPersona(user,persona,info); renderRelationIfOpen(user,persona); renderProfileIfOpen(user,persona);
   } catch (e) { toast('摘要更新失败：' + e.message,4000); }
 }
 
@@ -1888,7 +2050,7 @@ async function watchFactSummaries(user,persona) {
       let info;
       try { info = await api(`/api/persona/${enc(user)}/${enc(persona)}`); } catch (_) { continue; }
       if (S.view !== 'relation' || S.relationPersona !== target) return;
-      S.summaries[key] = info; renderRelationIfOpen(user,persona); renderProfileIfOpen(user,persona);
+      rememberPersona(user,persona,info); renderRelationIfOpen(user,persona); renderProfileIfOpen(user,persona);
       const meta = info.summary_meta || {};
       if (meta.current || (meta.job_status === 'failed' && !meta.retry_scheduled)) return;
     }
@@ -2003,7 +2165,7 @@ function finishRecord(user, persona, info, toastIt) {
   const key = pkey(user, persona);
   S.recording[key] = false;
   if (S.recordPending && S.recordPending.key === key) S.recordPending = null;
-  if (info) S.summaries[key] = info;
+  if (info) rememberPersona(user,persona,info);
   renderRelationIfOpen(user, persona);
   renderProfileIfOpen(user, persona);
   restoreRecordBtn($('btn-record-now'));
@@ -2111,7 +2273,7 @@ async function saveMemoryAction() {
     S.memoryAction = null; renderMemory();
     toast(action.kind === 'edit' ? '已保存修改' : '已删除记忆');
     try {
-      S.summaries[pkey(user,persona)] = await api(`/api/persona/${enc(user)}/${enc(persona)}`);
+      rememberPersona(user,persona,await api(`/api/persona/${enc(user)}/${enc(persona)}`));
       renderProfileIfOpen(user,persona);
     } catch (_) { /* 稍后重新打开资料时同步计数 */ }
   } catch (error) {
@@ -2287,7 +2449,7 @@ function invalidateAccess() {
   resetSending();
   S.messages = []; S.convs = []; S.users = []; S.memoryNotes = []; S.summaries = {};
   for (const id of ['chat','conv-list','contact-list','profile-body','relation-body','memory-list']) $(id).innerHTML = '';
-  $('dialog-persona').classList.add('hidden');
+  closePersonaDialog(true);
   $('login-form').classList.remove('hidden');
   $('password-form').classList.add('hidden');
   $('gate-title').textContent = '登录同行';
@@ -2410,9 +2572,10 @@ async function resolveTarget(preserveTarget=false) {
 
 async function loadPersona() {
   try {
-    const scope=base(),navigation=S.targetRequest,actor=S.account?.csrf_token,info=await api(scope);
+    const scope=base(),navigation=S.targetRequest,actor=S.account?.csrf_token;
+    let info=await api(scope);
     if(scope!==base() || S.group || navigation!==S.targetRequest || actor!==S.account?.csrf_token)return;
-    rememberPersona(S.user,S.persona,info);
+    info=rememberPersona(S.user,S.persona,info);
     S.info = info;
     const basics = S.info.persona_basics || {};
     if (basics.name) {
@@ -3435,7 +3598,7 @@ function handleWs(m) {
     case 'summary_updated': {
       const user = m.user_id || S.user, persona = m.persona_id || S.persona;
       api(`/api/persona/${enc(user)}/${enc(persona)}`).then(info => {
-        S.summaries[pkey(user,persona)] = info;
+        rememberPersona(user,persona,info);
         renderRelationIfOpen(user,persona); renderProfileIfOpen(user,persona);
       }).catch(() => {});
       break;
@@ -3461,7 +3624,7 @@ function handleWs(m) {
       if (S.recordPending && S.recordPending.key === key) S.recordPending = null;
       // 重新拉一次汇总：关系状态、记忆条数、上次记录时间都变了
       api(`/api/persona/${enc(u)}/${enc(p)}`).then((info) => {
-        S.summaries[key] = info;
+        rememberPersona(u,p,info);
         renderRelationIfOpen(u, p);
         renderProfileIfOpen(u, p);
         if (isCurrent) loadConvs();
@@ -3776,12 +3939,12 @@ $('login-retry').onclick = () => boot();
 $('btn-logout').onclick = () => logout();
 $('password-cancel').onclick = cancelPasswordForm;
 
-/* 新建角色对话框 */
-$('btn-persona-cancel').onclick = () => $('dialog-persona').classList.add('hidden');
+/* 角色设定对话框 */
+$('btn-persona-cancel').onclick = () => closePersonaDialog();
 $('btn-persona-save').onclick = savePersona;
 // 点遮罩关闭（右上角不放叉号——底部的"取消"已经够了）
 $('dialog-persona').addEventListener('click', (e) => {
-  if (e.target === e.currentTarget) $('dialog-persona').classList.add('hidden');
+  if (e.target === e.currentTarget) closePersonaDialog();
 });
 
 /* 往上滑到顶 → 加载更早的 */
@@ -3852,7 +4015,7 @@ document.addEventListener('visibilitychange', () => {
       const target = S.relationPersona;
       api(`/api/persona/${enc(target.user)}/${enc(target.persona)}`).then(info => {
         if (S.view === 'relation' && S.relationPersona === target) {
-          S.summaries[pkey(target.user,target.persona)] = info;
+          rememberPersona(target.user,target.persona,info);
           renderRelationIfOpen(target.user,target.persona);
         }
       }).catch(() => {});

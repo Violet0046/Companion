@@ -141,12 +141,18 @@ class PersonaCreateIn(BaseModel):
     definition: Optional[str] = None
 
 
+class PersonaEditIn(BaseModel):
+    fields: dict[str, Any]
+    revision: int = Field(strict=True, ge=1)
+
+
 class PersonaSummary(BaseModel):
     """角色总览——前端顶栏 + "TA 记得什么"面板用。"""
 
     user_id: str
     persona_id: str
     persona_basics: dict[str, Any] = Field(default_factory=dict)
+    definition_revision: int = 0
     blocks: list[BlockOut] = Field(default_factory=list)
     note_count: int = 0
     message_count: int = 0

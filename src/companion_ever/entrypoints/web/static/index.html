@@ -312,17 +312,21 @@
   <div id="toast" class="toast hidden"></div>
   <div id="debug-panel" class="hidden"></div>
 
-  <!-- ===== 新建角色 ===== -->
-  <div id="dialog-persona" class="dlg hidden">
+  <!-- ===== 角色设定 ===== -->
+  <div id="dialog-persona" class="dlg hidden" role="dialog" aria-modal="true" aria-labelledby="persona-form-title">
     <div class="dlg-card">
       <div class="dlg-head">
-        <div class="dlg-title">新建角色</div>
+        <div class="dlg-title" id="persona-form-title">新建角色</div>
       </div>
       <div class="dlg-body">
-        <div class="dlg-label">从模板开始</div>
-        <div class="tpl-list" id="tpl-list"></div>
+        <div id="persona-template-options">
+          <div class="dlg-label">从模板开始</div>
+          <div class="tpl-list" id="tpl-list"></div>
+        </div>
         <div class="dlg-label">角色设定</div>
+        <p id="persona-edit-hint" class="dlg-hint hidden">可补充或修改设定，清空可选项即可移除。</p>
         <div id="pf-fields"></div>
+        <p id="persona-form-error" class="dlg-form-error hidden" role="alert"></p>
       </div>
       <div class="dlg-foot">
         <button id="btn-persona-cancel" class="dlg-btn">取消</button>
