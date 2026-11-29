@@ -100,6 +100,20 @@ COMPANION_TTS_VOICES='[{"id":"multi_female_tuanzi_v3_uranus_bigtts","name":"团�
 
 换用非 `doubao-seed-tts-3.0` 模型时不会自动提供内置3.0列表，应配置匹配的初始音色与可选列表。保存音色选择不会调用付费API，也不自动开启语音回复；从列表移除的已选音色会提示用户重新选择，不会悄悄替换。音色列表不保证账号已经获得使用权限，须在供应商控制台核对。`COMPANION_TTS_INSTRUCTIONS` 是服务器共用的简短表达指令，最多160字，默认留空。
 
+支持同一应用混用TTS-3.0和复刻ICL-2.0：现有3.0音色沿用原接口；已验证的复刻音色“金主训”走[ICL-2.0 HTTP Chunked接口](https://docs.volcengine.com/docs/doubao-voice/http-chunked-sse-unidirectional-streaming-v3?lang=zh)。不根据音色ID前缀推断版本。自定义列表中的音色可通过 `"engine":"icl2"` 选择复刻2.0，`"engine":"tts3"` 选择原3.0协议；省略时沿用已知预设或原协议。引擎配置仅服务端使用，用户仍只选择音色。
+
+复刻接口独立配置，不需要更改原来的 `COMPANION_TTS_URL`、`COMPANION_TTS_MODEL` 或3.0音色ID：
+
+```dotenv
+# 留空复用现有TTS Key；若服务属于不同项目，填写能调用此复刻音色的Key。
+COMPANION_TTS_CLONE_API_KEY=
+COMPANION_TTS_CLONE_URL=https://openspeech.bytedance.com/api/v3/tts/unidirectional
+COMPANION_TTS_CLONE_RESOURCE_ID=seed-icl-2.0
+COMPANION_TTS_CLONE_MODEL=seed-tts-2.0-standard
+```
+
+`standard` 优先低延时，不发送表达指令；需要使用共用的 `COMPANION_TTS_INSTRUCTIONS` 时，可将复刻模型配置为 `seed-tts-2.0-expressive`。协议、资源和音色必须匹配，修改URL或模型名不能替代协议适配。每条任务仅调用选定的一种接口，失败不自动换模型或音色重试；已有音频仍按消息ID复用。调用记录保存实际选用的模型、引擎和复刻资源ID，不把Key发送至网页。复刻试听仍需配置 `preview_url`，不会因选择音色而自动付费合成样本。
+
 TTS-3.0 的普通话语言码为 `zh`，美式英语为 `en`，不能直接使用 `zh-CN`。应用对旧配置 `zh-CN` / `en-US` 自动转换，其他模型保持原配置。服务返回的结构化错误码、参数位置、请求ID写入调用记录，不记录供应商原始错误正文或Key。
 
 默认不自动合成；长按已保存的角色文字回复，选择“听语音”才创建任务，用户消息没有此选项。合成成功后显示紧凑的时长与声波气泡，点击播放／暂停；长按气泡选择“转文字”可展开原回复，再次长按可收起。录音消息同样支持长按“转文字”，直接显示发送时已保存的转写，不重复识别。原始回复和转写均持久保存，切换展示不调用付费接口。桌面端可右键或用菜单键操作。
@@ -108,7 +122,7 @@ TTS-3.0 的普通话语言码为 `zh`，美式英语为 `en`，不能直接使�
 
 音频持久保存在数据库同级 `media/` 中，并关联原消息 ID。同一条回复重复点击、网络重试、刷新或更换设备，均读取已生成的同一音频，不再次调用 TTS；即使关闭自动语音或移除 TTS Key，已有音频仍可播放。更改服务器默认音色只影响后续合成，历史音频保留。备份须同时保存数据库和 `media/`。彻底删除角色或删除群聊时，关联语音随聊天记录一起清理。
 
-默认每账号每天最多合成2000个计费字符，单条最多1200个，可通过 `COMPANION_DAILY_TTS_CHARACTERS`、`COMPANION_MAX_TTS_CHARACTERS` 调整。按[官方计数方式](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-intro?lang=zh)估算额度：汉字每字计2，字母、假名、标点、空格等每个计1；实际账单以服务商为准。合成失败也占本次预扣额度，单条最多尝试三次，失败不自动反复调用；重新启动会保留未开始的队列，对中断的合成明确显示失败供手动重试。文字回复始终保留，记忆整理沿用文字，不再识别生成的音频。
+默认每账号每天最多合成2000个计费字符，单条最多1200个，可通过 `COMPANION_DAILY_TTS_CHARACTERS`、`COMPANION_MAX_TTS_CHARACTERS` 调整。按接口对应的官方规则估算额度：[TTS3.0](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-intro?lang=zh)汉字每字计2，字母、假名、标点、空格等每个计1；[ICL2.0](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh)每个汉字、字母、标点等计1。两种接口共用每日应用额度，实际账单以服务商为准。合成失败也占本次预扣额度，单条最多尝试三次，失败不自动反复调用；重新启动会保留未开始的队列，对中断的合成明确显示失败供手动重试。文字回复始终保留，记忆整理沿用文字，不再识别生成的音频。
 
 升级时先在项目目录执行 `.venv/bin/python -m pip install -e .` 安装依赖，再修改 `.env`、重启服务并重新打开网页。当前数据库版本v21，迁移前生成 `.bak-before-voice-picker-*` 备份；已有开关和音频保留，未单独设置音色的旧角色固定补为团子，已有明确音色选择不覆盖。修改音色只影响尚未开始的合成任务；已开始的任务和已保存的音频不变，不会批量重新计费。真实 Key 与音色权限须在开通后联调，本地测试不调用付费服务。
 

@@ -198,3 +198,65 @@ class SpeechSynthesizer:
             raise SpeechError('语音合成服务暂不可用，请检查TTS Key、模型、音色及服务开通状态') from None
         if not finished or not data:raise SpeechError('语音合成响应不完整，请重试')
         return bytes(data)
+
+
+def clone_tts_error(event, status=None, headers=None, secret=''):
+    if isinstance(event,dict) and isinstance(event.get('error'),dict):
+        return tts_error(event,status,headers,secret)
+    code=event.get('code') if isinstance(event,dict) else None
+    message=event.get('message','') if isinstance(event,dict) else ''
+    code=str(code) if type(code) is int else 'provider_error'
+    local='复刻语音合成未完成，请核对模型、资源ID及服务开通状态'
+    if isinstance(message,str) and 'resource ID is mismatched with speaker related resource' in message:
+        local='复刻音色与服务资源不匹配，请核对项目、复刻服务开通状态和资源ID'
+    elif status in (401,403):local='复刻语音Key或项目缺少调用权限'
+    elif code=='45002001':local='过滤后没有可朗读的文字'
+    elif status==429:local='复刻语音请求过于频繁，请稍后重试'
+    logid=(headers or {}).get('x-tt-logid')
+    details={'provider_code':code,'http_status':status}
+    if isinstance(logid,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',logid) and (not secret or secret not in logid):
+        details['request_id']=logid
+    return SpeechError(local+'（'+code+'）',**details)
+
+
+class ClonedSpeechSynthesizer:
+    """ICL2 HTTP Chunked JSON; distinct from TTS3's event/audio/final protocol."""
+    def __init__(self,api_key,*,url='https://openspeech.bytedance.com/api/v3/tts/unidirectional',
+                 model='seed-tts-2.0-standard',resource_id='seed-icl-2.0'):
+        self.api_key=api_key.strip();self.url=url;self.model=model;self.resource_id=resource_id
+
+    def synthesize(self,text,voice_id,instructions=''):
+        if not self.api_key:raise SpeechError('服务器尚未配置复刻语音合成Key')
+        params={'text':text,'speaker':voice_id,'model':self.model,
+                'audio_params':{'format':'mp3','sample_rate':24000,'bit_rate':64000}}
+        if instructions.strip() and self.model=='seed-tts-2.0-expressive':
+            params['additions']=json.dumps({'context_texts':[instructions.strip()]},ensure_ascii=False)
+        payload={'user':{'uid':uuid.uuid4().hex},'req_params':params}
+        headers={'X-Api-Key':self.api_key,'X-Api-Resource-Id':self.resource_id,'X-Api-Request-Id':str(uuid.uuid4())}
+        data=bytearray();finished=False;deadline=time.monotonic()+60
+        try:
+            with httpx.stream('POST',self.url,headers=headers,json=payload,timeout=20) as response:
+                if response.is_error:
+                    raw=bytearray()
+                    for chunk in response.iter_bytes():
+                        raw.extend(chunk)
+                        if len(raw)>65536:break
+                    try:event=json.loads(raw)
+                    except (ValueError,TypeError):event={}
+                    raise clone_tts_error(event,response.status_code,response.headers,self.api_key)
+                for line in response.iter_lines():
+                    if time.monotonic()>deadline:raise SpeechError('复刻语音合成超时，请稍后重试')
+                    if not line.strip():continue
+                    if len(line)>1024*1024:raise SpeechError('复刻语音合成响应过长')
+                    event=json.loads(line)
+                    if type(event.get('code')) is not int or event['code'] not in (0,20000000):
+                        raise clone_tts_error(event,response.status_code,response.headers,self.api_key)
+                    if event['code']==20000000:finished=True;break
+                    if event.get('data'):
+                        data.extend(base64.b64decode(event['data'],validate=True))
+                        if len(data)>12*1024*1024:raise SpeechError('合成语音超过文件大小限制')
+        except SpeechError:raise
+        except (httpx.HTTPError,ValueError,KeyError,TypeError,AttributeError):
+            raise SpeechError('复刻语音服务暂不可用，请核对复刻Key、资源ID和接口配置') from None
+        if not finished or not data:raise SpeechError('复刻语音合成响应不完整，请重试')
+        return bytes(data)

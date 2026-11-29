@@ -30,6 +30,15 @@ SAMPLE_FILES = {
 PRESETS = {key: dict(id=key, name=name,
     preview_url='https://portal.volccdn.com/obj/volcfe/cloud-universal-doc/upload_'+SAMPLE_FILES[key] if key in SAMPLE_FILES else '')
     for key,name in DEFAULT_VOICES}
+# This specific voice was verified with ICL2; prefixes alone do not identify a model.
+PRESET_ENGINES = {'S_XpTEwhGm2':'icl2'}
+
+
+def voice_engine(config, voice_id):
+    for item in config.tts_voices or []:
+        if item['id']==voice_id and 'engine' in item:return item['engine']
+    if config.tts_model=='doubao-seed-tts-3.0':return PRESET_ENGINES.get(voice_id,'tts3')
+    return 'tts3'
 
 
 def catalogue(config):

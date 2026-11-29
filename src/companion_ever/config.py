@@ -155,6 +155,10 @@ class MediaConfig:
     tts_voices: list[dict] | None = None
     tts_voice_id: str = 'multi_female_tuanzi_v3_uranus_bigtts'
     tts_instructions: str = ''
+    tts_clone_api_key: str = ''
+    tts_clone_url: str = 'https://openspeech.bytedance.com/api/v3/tts/unidirectional'
+    tts_clone_model: str = 'seed-tts-2.0-standard'
+    tts_clone_resource_id: str = 'seed-icl-2.0'
     daily_tts_characters: int = 2000
     max_tts_characters: int = 1200
     max_images: int = 4
@@ -175,7 +179,8 @@ class MediaConfig:
         if len(self.tts_instructions)>160:
             raise ValueError('语音表达指令最多160字')
         for value,schemes,label in [(self.speech_url, ('wss',) if self.speech_mode=='streaming' else ('https',), 'COMPANION_SPEECH_URL'),
-                                    (self.tts_url, ('https',), 'COMPANION_TTS_URL')]:
+                                    (self.tts_url, ('https',), 'COMPANION_TTS_URL'),
+                                    (self.tts_clone_url, ('https',), 'COMPANION_TTS_CLONE_URL')]:
             if not value:continue
             url=urlsplit(value.replace('{voice_id}','voice'))
             if url.scheme not in schemes or not url.hostname or url.username or url.password or url.fragment or any(c.isspace() for c in value):
@@ -184,7 +189,9 @@ class MediaConfig:
             raise ValueError('COMPANION_TTS_URL 仅支持 {voice_id} 占位符')
         if not self.tts_model.strip() or not self.speech_model.strip() or not self.tts_language.strip():
             raise ValueError('语音模型和合成语种不能为空')
-        if any(c in self.speech_resource_id for c in '\r\n'):
+        if not self.tts_clone_url or any(c in self.tts_clone_url for c in '{}') or not self.tts_clone_model.strip() or not self.tts_clone_resource_id.strip():
+            raise ValueError('复刻合成地址、模型和资源ID不能为空，地址不支持占位符')
+        if any(c in self.speech_resource_id+self.tts_clone_resource_id for c in '\r\n'):
             raise ValueError('语音资源ID不能包含换行')
         if self.tts_voices is not None:
             if not isinstance(self.tts_voices,list) or len(self.tts_voices)>100:
@@ -195,6 +202,8 @@ class MediaConfig:
                     raise ValueError('每个音色需要有效的 id 和 name')
                 if item['id'] in seen:raise ValueError('音色ID不能重复')
                 seen.add(item['id'])
+                if item.get('engine','tts3') not in ('tts3','icl2'):
+                    raise ValueError('音色 engine 仅支持 tts3 或 icl2')
                 preview_url=item.get('preview_url','')
                 if not isinstance(preview_url,str):raise ValueError('试听地址必须是HTTPS地址')
                 if preview_url:
@@ -321,6 +330,10 @@ class AppConfig:
                 tts_voices=json.loads(env_source['COMPANION_TTS_VOICES']) if env_source.get('COMPANION_TTS_VOICES','').strip() else None,
                 tts_voice_id=env_source.get('COMPANION_TTS_VOICE_ID','multi_female_tuanzi_v3_uranus_bigtts').strip(),
                 tts_instructions=env_source.get('COMPANION_TTS_INSTRUCTIONS',''),
+                tts_clone_api_key=env_source.get('COMPANION_TTS_CLONE_API_KEY',''),
+                tts_clone_url=env_source.get('COMPANION_TTS_CLONE_URL','https://openspeech.bytedance.com/api/v3/tts/unidirectional').strip(),
+                tts_clone_model=env_source.get('COMPANION_TTS_CLONE_MODEL','seed-tts-2.0-standard').strip(),
+                tts_clone_resource_id=env_source.get('COMPANION_TTS_CLONE_RESOURCE_ID','seed-icl-2.0').strip(),
                 daily_tts_characters=int(env_source.get('COMPANION_DAILY_TTS_CHARACTERS','2000')),
                 max_tts_characters=int(env_source.get('COMPANION_MAX_TTS_CHARACTERS','1200')),
                 daily_audio_seconds=int(env_source.get('COMPANION_DAILY_AUDIO_SECONDS', '600')),

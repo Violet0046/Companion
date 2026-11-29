@@ -10,13 +10,14 @@ import uuid
 
 from companion_ever.accounts.usage import LimitExceeded
 from companion_ever.infrastructure.database.connection import transaction
-from companion_ever.infrastructure.speech import SpeechError, SpeechSynthesizer
-from companion_ever.media.voices import catalogue
+from companion_ever.infrastructure.speech import SpeechError, SpeechSynthesizer, ClonedSpeechSynthesizer
+from companion_ever.media.voices import catalogue, voice_engine
 from companion_ever.media.audio import mp3_duration
 from companion_ever.media.spoken_text import spoken_text
 
 
-def billed_characters(text):
+def billed_characters(text,engine='tts3'):
+    if engine=='icl2':return len(text)
     # TTS3: Han ideographs count twice; punctuation, kana and letters once.
     return sum(2 if (0x3400<=ord(c)<=0x9fff or 0xf900<=ord(c)<=0xfaff or
                      0x20000<=ord(c)<=0x323af) else 1 for c in text)
@@ -27,12 +28,18 @@ class VoiceService:
         self.media=media;self.conn=media.conn;self.config=media.config
         self.synthesizer=SpeechSynthesizer(self.config.tts_api_key,url=self.config.tts_url,
                                          model=self.config.tts_model,language=self.config.tts_language)
+        self.clone_synthesizer=ClonedSpeechSynthesizer(self.config.tts_clone_api_key.strip() or self.config.tts_api_key,
+            url=self.config.tts_clone_url,model=self.config.tts_clone_model,resource_id=self.config.tts_clone_resource_id)
         self.call_logs=None;self._stop=threading.Event();self._thread=None
         self._lock=threading.Lock();self._active=None
 
     @property
     def configured(self):
-        return bool(self.config.tts_api_key and self.config.tts_voice_id and self.config.daily_tts_characters)
+        return bool((self.config.tts_api_key.strip() or self.config.tts_clone_api_key.strip()) and self.config.tts_voice_id and self.config.daily_tts_characters)
+
+    def _configured_for(self,voice_id):
+        key=(self.config.tts_clone_api_key.strip() or self.config.tts_api_key.strip()) if voice_engine(self.config,voice_id)=='icl2' else self.config.tts_api_key.strip()
+        return bool(key and self.config.daily_tts_characters)
 
     def catalogue(self):
         return {'voices':catalogue(self.config),'default_voice_id':self.config.tts_voice_id}
@@ -59,7 +66,8 @@ class VoiceService:
             resolved=selected
             choice=next((v for v in voices if v['id']==resolved),None)
             if enabled and choice is None:raise ValueError('请先选择当前可用的角色音色')
-        return {'enabled':bool(row and row['voice_reply']),'configured':self.configured,
+            if enabled and not self._configured_for(resolved):raise ValueError('服务器尚未配置该音色对应的语音合成Key')
+        return {'enabled':bool(row and row['voice_reply']),'configured':self._configured_for(resolved),
                 'voice_id':selected,'resolved_voice_id':resolved,'voice_name':choice['name'] if choice else '原音色已停用',
                 'voice_available':choice is not None,'default_voice_id':self.config.tts_voice_id,'voices':voices}
 
@@ -89,10 +97,12 @@ class VoiceService:
             old=self.conn.execute('SELECT * FROM voice_reply WHERE message_id=?',(mid,)).fetchone()
             if old and old['status'] in ('ready','running'):return self.states(user,[mid])[mid]
             if not self.configured:raise ValueError('服务器尚未配置语音合成')
-            if not self.setting(user,message['sender_id'])['voice_available']:raise ValueError('该角色的音色已停用，请在角色资料中重新选择')
+            settings=self.setting(user,message['sender_id'])
+            if not settings['voice_available']:raise ValueError('该角色的音色已停用，请在角色资料中重新选择')
+            if not settings['configured']:raise ValueError('服务器尚未配置该音色对应的语音合成Key')
             text=spoken_text(message['content'])
             if not text:raise ValueError('这条回复只有动作描写，没有可朗读的内容')
-            size=billed_characters(text)
+            size=billed_characters(text,voice_engine(self.config,settings['resolved_voice_id']))
             if not 0<size<=self.config.max_tts_characters:raise ValueError('这条回复超过单条语音字数上限，请直接阅读文字')
             if old and old['status']=='failed' and old['attempt']>=3:raise LimitExceeded('tts_attempt_limit','这条回复已达到三次合成尝试上限')
             used=self.media.usage(user)
@@ -118,11 +128,14 @@ class VoiceService:
                 if not self.configured:raise ValueError('语音合成尚未配置，文字回复已保留')
                 settings=self.setting(job['user_id'],message['sender_id'])
                 if not settings['voice_available']:raise ValueError('该角色的音色已停用，请在角色资料中重新选择')
+                if not settings['configured']:raise ValueError('服务器尚未配置该音色对应的语音合成Key')
                 if not job['manual'] and not settings['enabled']:
                     raise ValueError('已关闭该角色的语音回复')
+                engine=voice_engine(self.config,settings['resolved_voice_id'])
+                model=self.config.tts_clone_model if engine=='icl2' else self.config.tts_model
                 text=spoken_text(message['content'])
                 if not text:raise ValueError('这条回复只有动作描写，没有可朗读的内容')
-                size=billed_characters(text)
+                size=billed_characters(text,engine)
                 if not 0<size<=self.config.max_tts_characters:raise ValueError('回复超过单条语音字数上限，请阅读文字')
                 used=self.media.usage(job['user_id'])
                 if used['tts_characters']+size>self.config.daily_tts_characters:raise ValueError('今日语音合成字数额度已用完，文字回复已保留')
@@ -133,9 +146,9 @@ class VoiceService:
                               (job['user_id'],used['day'],size))
             token=uuid.uuid4().hex;digest=hashlib.sha256(message['content'].encode()).hexdigest()
             self.conn.execute("UPDATE voice_reply SET status='running',attempt=attempt+1,voice_id=?,model=?,instructions=?,source_hash=?,lease_token=?,lease_until=? WHERE id=?",
-                              (settings['resolved_voice_id'],self.config.tts_model,self.config.tts_instructions,digest,token,time.time()+120,job['id']))
+                              (settings['resolved_voice_id'],model,self.config.tts_instructions,digest,token,time.time()+120,job['id']))
             return {**job,'token':token,'text':text,'size':size,'source_hash':digest,
-                    'voice_id':settings['resolved_voice_id'],'model':self.config.tts_model,'instructions':self.config.tts_instructions,'persona_id':message['sender_id']}
+                    'voice_id':settings['resolved_voice_id'],'model':model,'engine':engine,'instructions':self.config.tts_instructions,'persona_id':message['sender_id']}
 
     def process_one(self):
         with self._lock:
@@ -146,7 +159,8 @@ class VoiceService:
             self._active=job
         error=None;details={};created_path=None;started=datetime.now(timezone.utc).isoformat();clock=time.perf_counter()
         try:
-            data=self.synthesizer.synthesize(job['text'],job['voice_id'],job['instructions'])
+            synthesizer=self.clone_synthesizer if job['engine']=='icl2' else self.synthesizer
+            data=synthesizer.synthesize(job['text'],job['voice_id'],job['instructions'])
             if not isinstance(data,bytes) or not 0<len(data)<=12*1024*1024:raise SpeechError('合成语音文件无效')
             if self._stop.is_set():return False
             with transaction(self.conn):
@@ -186,6 +200,7 @@ class VoiceService:
                     'generation_id':None,'job_id':str(job['id']),'attempt_id':job['token'],'attempt':job['attempt']+1,'call_index':1,
                     'input_tokens':None,'output_tokens':None,'cached_input_tokens':None,'tts_characters':job['size'],
                     'voice_id':job['voice_id'],
+                    'tts_engine':job['engine'],'resource_id':self.config.tts_clone_resource_id if job['engine']=='icl2' else None,
                     'error':{'kind':'speech_synthesis','message':error,**details} if error else None})
             with self._lock:self._active=None
         return True
