@@ -151,7 +151,7 @@ class MediaConfig:
     tts_api_key: str = ''
     tts_url: str = 'https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming'
     tts_model: str = 'doubao-seed-tts-3.0'
-    tts_language: str = 'zh-CN'
+    tts_language: str = 'zh'
     tts_voices: list[dict] | None = None
     tts_voice_id: str = 'multi_female_tuanzi_v3_uranus_bigtts'
     tts_instructions: str = ''
@@ -166,6 +166,8 @@ class MediaConfig:
     def __post_init__(self):
         if min(self.daily_audio_seconds, self.daily_image_calls,self.daily_tts_characters) < 0:
             raise ValueError('附件每日额度不能为负数，0 表示关闭对应处理')
+        if self.tts_model=='doubao-seed-tts-3.0' and self.tts_language in ('zh-CN','en-US'):
+            object.__setattr__(self,'tts_language',{'zh-CN':'zh','en-US':'en'}[self.tts_language])
         if self.max_tts_characters<1:
             raise ValueError('单条语音合成字数上限必须大于0')
         if self.speech_mode not in ('flash','streaming'):
@@ -315,7 +317,7 @@ class AppConfig:
                 tts_api_key=env_source.get('COMPANION_TTS_API_KEY',''),
                 tts_url=env_source.get('COMPANION_TTS_URL','https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming').strip(),
                 tts_model=env_source.get('COMPANION_TTS_MODEL','doubao-seed-tts-3.0').strip(),
-                tts_language=env_source.get('COMPANION_TTS_LANGUAGE','zh-CN').strip(),
+                tts_language=env_source.get('COMPANION_TTS_LANGUAGE','zh').strip(),
                 tts_voices=json.loads(env_source['COMPANION_TTS_VOICES']) if env_source.get('COMPANION_TTS_VOICES','').strip() else None,
                 tts_voice_id=env_source.get('COMPANION_TTS_VOICE_ID','multi_female_tuanzi_v3_uranus_bigtts').strip(),
                 tts_instructions=env_source.get('COMPANION_TTS_INSTRUCTIONS',''),

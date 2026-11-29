@@ -12,6 +12,7 @@ from companion_ever.accounts.usage import LimitExceeded
 from companion_ever.infrastructure.database.connection import transaction
 from companion_ever.infrastructure.speech import SpeechError, SpeechSynthesizer
 from companion_ever.media.voices import catalogue
+from companion_ever.media.audio import mp3_duration
 
 
 def billed_characters(text):
@@ -138,7 +139,7 @@ class VoiceService:
             if job is None:return False
             if job is False:return True
             self._active=job
-        error=None;created_path=None;started=datetime.now(timezone.utc).isoformat();clock=time.perf_counter()
+        error=None;details={};created_path=None;started=datetime.now(timezone.utc).isoformat();clock=time.perf_counter()
         try:
             data=self.synthesizer.synthesize(job['text'],job['voice_id'],job['instructions'])
             if not isinstance(data,bytes) or not 0<len(data)<=12*1024*1024:raise SpeechError('合成语音文件无效')
@@ -154,9 +155,9 @@ class VoiceService:
                 try:
                     descriptor=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
                     with os.fdopen(descriptor,'wb') as output:output.write(data)
-                    self.conn.execute("INSERT INTO media_asset(id,user_id,conversation_id,message_id,upload_key,source_hash,kind,mime,size,status,origin) "
-                        "VALUES(?,?,?,?,?,?,'audio','audio/mpeg',?,'ready','tts')",
-                        (asset_id,job['user_id'],job['conversation_id'],job['message_id'],'tts:'+str(job['message_id']),job['source_hash'],len(data)))
+                    self.conn.execute("INSERT INTO media_asset(id,user_id,conversation_id,message_id,upload_key,source_hash,kind,mime,size,duration,status,origin) "
+                        "VALUES(?,?,?,?,?,?,'audio','audio/mpeg',?,?,'ready','tts')",
+                        (asset_id,job['user_id'],job['conversation_id'],job['message_id'],'tts:'+str(job['message_id']),job['source_hash'],len(data),mp3_duration(data)))
                     public=self.media.public(self.media.owned(job['user_id'],asset_id))
                     self.conn.execute('UPDATE conversation_log SET media_json=? WHERE id=?',
                                       (json.dumps({'text':message['content'],'attachments':[public]},ensure_ascii=False),job['message_id']))
@@ -168,6 +169,7 @@ class VoiceService:
                 try:created_path.unlink(missing_ok=True)
                 except OSError:pass
             error=str(exc) if isinstance(exc,SpeechError) else '语音合成未完成，可以重试；文字回复已保留'
+            details=exc.details if isinstance(exc,SpeechError) else {}
             if not self._stop.is_set():
                 with transaction(self.conn):
                     self.conn.execute("UPDATE voice_reply SET status='failed',error=?,lease_token=NULL,lease_until=0 WHERE id=? AND lease_token=?",(error,job['id'],job['token']))
@@ -179,7 +181,7 @@ class VoiceService:
                     'generation_id':None,'job_id':str(job['id']),'attempt_id':job['token'],'attempt':job['attempt']+1,'call_index':1,
                     'input_tokens':None,'output_tokens':None,'cached_input_tokens':None,'tts_characters':job['size'],
                     'voice_id':job['voice_id'],
-                    'error':{'kind':'speech_synthesis','message':error} if error else None})
+                    'error':{'kind':'speech_synthesis','message':error,**details} if error else None})
             with self._lock:self._active=None
         return True
 

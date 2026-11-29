@@ -258,9 +258,12 @@
   </div>
 
   <div id="message-actions" class="message-actions hidden" role="menu" aria-label="消息操作">
-    <button id="message-copy-action" type="button" role="menuitem">复制</button>
-    <button id="message-quote-action" type="button" role="menuitem">引用</button>
-    <button id="message-mention-action" class="hidden" type="button" role="menuitem">@ TA</button>
+      <button id="message-copy-action" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="1"/><path d="M16 5V3H3v14h2"/></svg><span>复制</span></button>
+      <button id="message-quote-action" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13H9l-5 4Z"/><path d="M9 8v5M14 8v5"/></svg><span>引用</span></button>
+      <button id="message-mention-action" class="hidden" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="12" r="4"/><path d="M15 8v8h2a8 8 0 1 0-4 4"/></svg><span>@ TA</span></button>
+      <button id="message-voice-action" class="hidden" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3ZM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></svg><span>听语音</span></button>
+      <button id="message-transcript-action" class="hidden" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v15H4ZM8 9h8M8 13h8M8 17h4"/></svg><span>转文字</span></button>
+      <button id="message-voice-error-action" class="hidden" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10v7M12 6v1"/></svg><span>失败原因</span></button>
   </div>
   <div id="archived-actions" class="create-menu archived-menu hidden" role="menu" aria-label="角色操作">
     <button id="archived-restore" type="button" role="menuitem"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>恢复角色</span></button>

@@ -8,6 +8,7 @@ import struct
 import threading
 import time
 import wave
+import re
 from urllib.parse import quote
 
 import httpx
@@ -15,6 +16,40 @@ import httpx
 
 class SpeechError(ValueError):
     """Only local, safe descriptions cross the service boundary."""
+    def __init__(self,message,**details):
+        super().__init__(message)
+        self.details={k:v for k,v in details.items() if v is not None}
+
+
+def tts_error(event, status=None, headers=None, secret=''):
+    error=event.get('error',{}) if isinstance(event,dict) else {}
+    if not isinstance(error,dict):error={}
+    messages={
+        'invalid_api_key':'语音Key无效，请核对豆包语音项目中的Key',
+        'missing_api_key':'请求缺少语音Key','unauthorized':'语音Key未通过认证',
+        'invalid_authorization_header':'语音鉴权格式不正确',
+        'insufficient_credits':'语音账户可用额度不足',
+        'voice_access_denied':'当前项目未获所选音色的调用权限',
+        'model_access_denied':'当前项目未开通所选语音模型',
+        'insufficient_permissions':'当前语音项目缺少调用权限','forbidden':'当前项目未获语音服务调用权限',
+        'voice_not_found':'服务未找到所选音色','invalid_voice_id':'音色ID不符合接口要求',
+        'model_not_found':'服务未找到所选模型','unsupported_model':'当前接口不支持所选模型',
+        'invalid_parameters':'语音请求参数不符合接口要求','missing_required_field':'语音请求缺少必填参数',
+        'invalid_voice_settings':'语音表达设置不符合接口要求','invalid_output_format':'音频输出格式参数不符合接口要求',
+        'text_too_long':'待合成文字超过服务限制','empty_text':'待合成文字为空','invalid_text':'待合成文字不符合服务要求',
+        'rate_limit_exceeded':'语音请求过于频繁，请稍后重试','concurrent_limit_exceeded':'语音服务并发额度已满，请稍后重试',
+        'internal_error':'语音服务内部错误，请稍后重试',
+    }
+    code=error.get('code')
+    # Do not echo free-form provider messages: they may include text or credentials.
+    if not isinstance(code,str) or code not in messages:code='provider_error'
+    message=messages.get(code,{401:'语音Key未通过认证',402:'语音账户可用额度不足',403:'语音服务权限不足',
+        404:'语音接口、模型或音色不存在',429:'语音服务请求限额已满'}.get(status,'语音服务拒绝请求'))
+    details={'provider_code':code,'http_status':status}
+    for key,value in [('request_id',error.get('request_id') or (headers or {}).get('x-tt-logid')),
+                      ('param',error.get('param'))]:
+        if isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9_.\[\]-]{1,128}',value) and (not secret or secret not in value):details[key]=value
+    return SpeechError(message+'（'+code+'）',**details)
 
 
 class SpeechRecognizer:
@@ -123,21 +158,29 @@ def asr_response(frame):
 
 class SpeechSynthesizer:
     def __init__(self,api_key,*,url='https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming',
-                 model='doubao-seed-tts-3.0',language='zh-CN'):
-        self.api_key=api_key
-        self.url=url;self.model=model;self.language=language
+                 model='doubao-seed-tts-3.0',language='zh'):
+        self.api_key=api_key.strip()
+        self.url=url;self.model=model
+        self.language={'zh-CN':'zh','en-US':'en'}.get(language,language) if model=='doubao-seed-tts-3.0' else language
 
     def synthesize(self,text,voice_id,instructions=''):
         if not self.api_key:raise SpeechError('服务器尚未配置语音合成')
         payload={'text':text,'model_id':self.model,'language_code':self.language,
                  'output_format':{'format':'mp3','sample_rate':24000,'bit_rate':64000},
-                 'enable_markdown_filter':True}
+                 'enable_markdown_filter':True,'enable_subtitle':False}
         if instructions.strip():payload['voice_settings']={'instructions':[instructions.strip()]}
         data=bytearray();finished=False;deadline=time.monotonic()+60
         try:
             with httpx.stream('POST',self.url.replace('{voice_id}',quote(voice_id,safe='')),
                               headers={'X-Api-Key':self.api_key,'X-Request-Id':str(uuid.uuid4())},json=payload,timeout=20) as response:
-                response.raise_for_status()
+                if response.is_error:
+                    raw=bytearray()
+                    for chunk in response.iter_bytes():
+                        raw.extend(chunk)
+                        if len(raw)>65536:break
+                    try:event=json.loads(raw)
+                    except (ValueError,TypeError):event={}
+                    raise tts_error(event,response.status_code,response.headers,self.api_key)
                 for line in response.iter_lines():
                     if time.monotonic()>deadline:raise SpeechError('语音合成超时，请稍后重试')
                     if not line.strip():continue
@@ -149,7 +192,7 @@ class SpeechSynthesizer:
                     elif event.get('event')=='final':
                         if event.get('reason')!='TTS_STREAM_FINAL_REASON_CLOSED':raise SpeechError('语音合成未正常结束')
                         finished=True;break
-                    elif event.get('event')=='error':raise SpeechError('语音合成服务未完成请求，请检查音色和权限')
+                    elif event.get('event')=='error':raise tts_error(event,response.status_code,response.headers,self.api_key)
         except SpeechError:raise
         except (httpx.HTTPError,ValueError,KeyError,TypeError,AttributeError):
             raise SpeechError('语音合成服务暂不可用，请检查TTS Key、模型、音色及服务开通状态') from None

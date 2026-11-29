@@ -23,7 +23,7 @@ window.CompanionMedia=(()=>{
       transaction.onabort=transaction.onerror=()=>reject(transaction.error || request.error || new Error('本地附件保存失败'));
     });
   }
-  function init({api,toast,send,identity,onCapabilities=()=>{},onVoiceReady=()=>{}}){
+  function init({api,toast,send,identity,onCapabilities=()=>{},onVoiceReady=()=>{},onVoiceState=()=>{}}){
     let scope='',owner='',drafts=[],voice=false,settings=null,recording=null,loading=0;
     const urls=new Map();
     const draftKey=()=>`companion-media-draft:${owner}:${scope}`;
@@ -37,7 +37,17 @@ window.CompanionMedia=(()=>{
       if(!item?.blob || actor!==identity())return '';
       const url=URL.createObjectURL(item.blob);urls.set(asset.key,url);return url;
     }
-    function renderAttachments(parent,assets){
+    const speechStates=new Map(),watchers=new WeakMap(),transcripts=new Set();
+    let playingAudio=null;
+    const speechKey=id=>owner+':'+scope+':'+id;
+    const waveIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3" fill="currentColor"/><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path class="wave-one" d="M9 9a5 5 0 0 1 0 6"/><path class="wave-two" d="M13 6a9 9 0 0 1 0 12"/><path class="wave-three" d="M17 3a13 13 0 0 1 0 18"/></g></svg>';
+    function pauseAudio(){if(playingAudio){playingAudio.pause();playingAudio=null;}}
+    document.addEventListener('play',event=>{
+      if(event.target.tagName!=='AUDIO')return;
+      for(const audio of document.querySelectorAll('audio'))if(audio!==event.target && !audio.paused)audio.pause();
+      playingAudio=event.target;
+    },true);
+    function renderAttachments(parent,assets,message=null){
       const grid=document.createElement('div');grid.className='message-attachments';parent.appendChild(grid);
       for(const asset of assets || []){
         if(asset.kind==='image'){
@@ -48,61 +58,100 @@ window.CompanionMedia=(()=>{
           button.onclick=async event=>{event.stopPropagation();const actor=identity(),savedScope=scope;try{const url=await source(asset);if(url && actor===identity() && savedScope===scope)openImage(url);}catch(_){if(actor===identity())toast('图片暂时无法加载');}};
         }else if(asset.kind==='audio'){
           const wrap=document.createElement('div');wrap.className='message-audio';
-          const label=document.createElement('span');label.textContent=asset.generated?'语音回复':`语音 ${Math.ceil(asset.duration || 0)}″`;
-          const audio=document.createElement('audio');audio.controls=true;audio.preload='none';audio.setAttribute('aria-label','播放语音');
-          source(asset).then(url=>{if(audio.isConnected)audio.src=url;}).catch(()=>{});
-          wrap.append(label,audio);
-          if(asset.description){const details=document.createElement('details'),summary=document.createElement('summary'),text=document.createElement('p');summary.textContent='查看转写';text.textContent=asset.description;details.append(summary,text);wrap.appendChild(details);}
-          grid.appendChild(wrap);
+          const button=document.createElement('button');button.type='button';button.className='voice-bubble';button.innerHTML=waveIcon;
+          const duration=document.createElement('span');duration.className='voice-duration';button.appendChild(duration);
+          const audio=document.createElement('audio');audio.hidden=true;audio.preload='none';
+          const updateDuration=seconds=>{
+            seconds=Number.isFinite(seconds) && seconds>0 ? Math.ceil(seconds) : 0;
+            duration.textContent=seconds ? seconds+'″' : '语音';
+            button.style.setProperty('--voice-width',(110+Math.min(seconds*3,140))+'px');
+            button.setAttribute('aria-label','播放语音'+(seconds?'，'+seconds+'秒':''));
+          };
+          updateDuration(asset.duration);
+          if(asset.url && /^\/api\/media\/[a-f0-9]{32}\/file$/.test(asset.url))audio.src=asset.url;
+          else{button.disabled=true;source(asset).then(url=>{if(audio.isConnected && url){audio.src=url;button.disabled=false;}}).catch(()=>{});}
+          audio.onloadedmetadata=()=>updateDuration(audio.duration);
+          audio.onplay=()=>{button.classList.add('is-playing');button.setAttribute('aria-pressed','true');};
+          const ended=()=>{button.classList.remove('is-playing');button.setAttribute('aria-pressed','false');if(playingAudio===audio)playingAudio=null;};
+          audio.onpause=ended;audio.onended=ended;
+          button.onclick=event=>{
+            event.stopPropagation();
+            const bubble=parent.closest('.msg');
+            if(Number(bubble?.dataset.voicePressUntil || 0)>Date.now())return;
+            if(!audio.paused){audio.pause();return;}
+            const actor=identity(),savedScope=scope;
+            audio.play().catch(()=>{if(actor===identity() && savedScope===scope && button.isConnected)toast('语音暂时无法播放，请稍后重试');});
+          };
+          const text=asset.generated ? (message?.display_content ?? message?.content ?? '') : asset.description || '';
+          const transcript=document.createElement('div');transcript.className='voice-transcript';transcript.textContent=text;transcript.hidden=true;
+          if(message?.id && transcripts.has(speechKey(message.id)))transcript.hidden=false;
+          wrap.append(button,audio,transcript);grid.appendChild(wrap);
         }
       }
+      if(parent.classList.contains('msg') && assets?.length && assets.every(a=>a.kind==='audio') &&
+         (assets.some(a=>a.generated) || !parent.querySelector('.body')?.textContent.trim()))parent.classList.add('voice-only');
+    }
+    function transcriptText(parent){return Array.from(parent.querySelectorAll('.voice-transcript')).map(el=>el.textContent).filter(Boolean).join('\n');}
+    function canTranscribe(parent){return !!transcriptText(parent);}
+    function transcriptShown(parent){return Array.from(parent.querySelectorAll('.voice-transcript')).some(el=>!el.hidden && el.textContent);}
+    function toggleTranscript(parent,message){
+      const show=!transcriptShown(parent);
+      for(const el of parent.querySelectorAll('.voice-transcript'))if(el.textContent)el.hidden=!show;
+      const key=speechKey(message.id);if(show)transcripts.add(key);else transcripts.delete(key);
+    }
+    function speechState(message){return speechStates.get(speechKey(message.id)) || message.voice;}
+    function voiceAction(message,parent){
+      if(message.role!=='assistant' || !Number.isSafeInteger(message.id) || message.pending || message.localOnly ||
+         parent.querySelector('.voice-bubble') || (!settings?.tts_enabled && !speechState(message)))return null;
+      const state=speechState(message),watch=watchers.get(parent),pending=watch?.busy || (!watch?.paused && ['queued','running'].includes(state?.status));
+      return {label:pending?'语音生成中…':watch?.paused?'查看语音进度':state?.status==='failed'?'重试语音':'听语音',disabled:pending || (state?.status==='failed' && !state.can_retry)};
     }
     function renderVoice(parent,message){
-      if(message.role!=='assistant' || !Number.isSafeInteger(message.id) || message.pending || message.localOnly
-          || message.attachments?.some(a=>a.generated) || parent.querySelector('.reply-voice') || (!settings?.tts_enabled && !message.voice))return;
-      const panel=document.createElement('div');panel.className='reply-voice';
-      const button=document.createElement('button');button.type='button';button.className='reply-voice-button';
-      const hint=document.createElement('span');hint.className='reply-voice-error';panel.append(button,hint);parent.appendChild(panel);
-      const actor=identity(),savedScope=scope,mid=message.id;
-      const current=()=>actor===identity() && savedScope===scope && panel.isConnected;
-      let polling=false,playWhenReady=false;
+      if(message.role!=='assistant' || !Number.isSafeInteger(message.id) || message.pending || message.localOnly)return;
+      const key=speechKey(message.id);
+      if(message.voice)speechStates.set(key,message.voice);
+      const state=speechState(message);
+      if(state?.status==='ready' && state.asset){
+        if(!parent.querySelector('.voice-bubble'))renderAttachments(parent,[state.asset],message);
+        parent.classList.add('voice-only');
+      }
+      if(state && ['queued','running'].includes(state.status))queueMicrotask(()=>{if(parent.isConnected)watchVoice(parent,message,state,false);});
+    }
+    async function watchVoice(parent,message,initial,manual){
+      if(watchers.get(parent)?.busy)return;
+      const watch={busy:true};watchers.set(parent,watch);
+      const actor=identity(),savedScope=scope,key=speechKey(message.id);
+      const current=()=>actor===identity() && savedScope===scope && parent.isConnected;
+      const status=document.createElement('span');status.className='voice-status';status.setAttribute('role','status');status.textContent='语音生成中…';parent.appendChild(status);
       function update(state){
         if(!current())return;
-        message.voice=state;
+        if(state){speechStates.set(key,state);message.voice=state;onVoiceState(message.id,state);}
         if(state?.status==='ready' && state.asset){
-          panel.replaceChildren();renderAttachments(panel,[state.asset]);onVoiceReady(mid,state.asset);
-          if(playWhenReady)panel.querySelector('audio')?.play().catch(()=>{});
-          return;
+          status.remove();
+          if(!parent.querySelector('.voice-bubble'))renderAttachments(parent,[state.asset],message);
+          parent.classList.add('voice-only');onVoiceReady(message.id,state.asset);
+        }else if(state?.status==='failed'){
+          status.remove();if(manual)toast(state.error || '语音未生成，文字回复已保留',4500);
         }
-        const pending=state && ['queued','running'].includes(state.status);
-        button.textContent=pending?'语音生成中…':state?.status==='failed'?'重试语音':'听语音';
-        button.disabled=pending || (state?.status==='failed' && !state.can_retry);
-        hint.textContent=state?.status==='failed' ? state.error || '语音暂不可用，文字回复已保留' : '';
       }
-      async function poll(){
-        if(polling)return;polling=true;
-        try{
-          for(let i=0;i<45;i++){
-            await new Promise(resolve=>setTimeout(resolve,1500));if(!current())return;
-            const state=await api(`/api/media/replies/${mid}/voice`);if(!current())return;update(state);
-            if(!state || !['queued','running'].includes(state.status))return;
+      try{
+        let state=initial;
+        if(!state){
+          state=await api('/api/media/replies/'+message.id+'/voice');if(!current())return;
+          if(!state || state.status==='failed'){
+            if(state?.status==='failed' && !state.can_retry)throw new Error('这条回复已达到语音合成尝试上限');
+            state=await api('/api/media/replies/'+message.id+'/voice',{method:'POST'});
           }
-          if(current()){button.textContent='查看语音进度';button.disabled=false;}
-        }catch(_){if(current()){button.textContent='查看语音进度';button.disabled=false;}}
-        finally{polling=false;}
-      }
-      button.onclick=async event=>{
-        event.stopPropagation();button.disabled=true;hint.textContent='';playWhenReady=true;
-        try{
-          let state=await api(`/api/media/replies/${mid}/voice`);if(!current())return;
-          if(!state || state.status==='failed')state=await api(`/api/media/replies/${mid}/voice`,{method:'POST'});
-          if(!current())return;update(state);
-          if(state && ['queued','running'].includes(state.status))poll();
-        }catch(error){if(current()){button.textContent='听语音';button.disabled=false;hint.textContent=error.message || '语音暂不可用';}}
-      };
-      // renderMsg attaches its result synchronously after this method returns.
-      queueMicrotask(()=>{if(current()){update(message.voice);if(message.voice && ['queued','running'].includes(message.voice.status))poll();}});
+        }
+        if(!current())return;update(state);
+        for(let i=0;state && ['queued','running'].includes(state.status) && i<45;i++){
+          await new Promise(resolve=>setTimeout(resolve,1500));if(!current())return;
+          state=await api('/api/media/replies/'+message.id+'/voice');if(!current())return;update(state);
+        }
+      }catch(error){if(current() && manual)toast(error.message || '语音暂不可用',4500);}
+      finally{status.remove();watch.busy=false;watch.paused=['queued','running'].includes(speechStates.get(key)?.status);}
     }
+    function requestVoice(parent,message){return watchVoice(parent,message,null,true);}
     function render(){
       $('composer-media').replaceChildren();$('composer-media').classList.toggle('hidden',!drafts.length);
       for(const item of drafts){
@@ -114,6 +163,7 @@ window.CompanionMedia=(()=>{
     }
     async function setScope(newOwner,newScope){
       if(recording)finishRecord(true);
+      pauseAudio();
       owner=newOwner || '';scope=newScope || '';drafts=[];voice=false;
       $('input').classList.remove('hidden');$('btn-record').classList.add('hidden');$('btn-input-mode').innerHTML=voiceIcon;
       $('btn-input-mode').setAttribute('aria-label','切换语音输入');
@@ -182,7 +232,7 @@ window.CompanionMedia=(()=>{
     function take(){if(loading)throw new Error('图片正在准备，请稍等');const result=drafts;drafts=[];persist();render();return result;}
     function release(entry){for(const draft of entry.media_drafts || [])store('delete',draft.key).catch(()=>{});}
     function clear(){
-      finishRecord(true);closeImage(false);drafts=[];owner='';scope='';settings=null;render();
+      finishRecord(true);pauseAudio();closeImage(false);speechStates.clear();transcripts.clear();drafts=[];owner='';scope='';settings=null;render();
       for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();
       for(const key of Object.keys(localStorage))if(key.startsWith('companion-media-draft:'))localStorage.removeItem(key);
       return store('clear').catch(()=>{});
@@ -248,10 +298,10 @@ window.CompanionMedia=(()=>{
     $('btn-record').onpointerdown=startRecord;
     $('btn-record').onpointermove=event=>{if(recording){recording.cancel=event.clientY<recording.y-65;$('record-instruction').textContent=recording.cancel?'松开 取消':'松开 发送，上滑 取消';$('record-overlay').classList.toggle('cancel',recording.cancel);}};
     $('btn-record').onpointerup=()=>finishRecord();$('btn-record').onpointercancel=()=>finishRecord(true);
-    document.addEventListener('visibilitychange',()=>{if(document.hidden)finishRecord(true);});
-    window.addEventListener('pagehide',()=>finishRecord(true));
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){finishRecord(true);pauseAudio();}});
+    window.addEventListener('pagehide',()=>{finishRecord(true);pauseAudio();});
     $('btn-input-mode').innerHTML=voiceIcon;
-    return {setScope,take,prepareEntry,release,renderAttachments,renderVoice,clear,get drafts(){return drafts;}};
+    return {setScope,take,prepareEntry,release,renderAttachments,renderVoice,voiceAction,requestVoice,speechState,canTranscribe,transcriptShown,toggleTranscript,transcriptText,clear,get drafts(){return drafts;}};
   }
   let zoom=1,x=0,y=0,timer=null,lastTap=null,gesture=null,focusBefore=null;
   const pointers=new Map();

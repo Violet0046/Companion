@@ -161,6 +161,7 @@ async function api(path, opts = {}) {
 
 const base = () => S.group ? `/api/groups/${S.group.id}` : `/api/persona/${encodeURIComponent(S.user)}/${encodeURIComponent(S.persona)}`;
 const mediaComposer=CompanionMedia.init({api,toast,send,identity:()=>S.account?.csrf_token || '',
+  onVoiceState:(mid,state)=>{const message=S.messages.find(m=>m.id===mid);if(message)message.voice=state;},
   onCapabilities:()=>{for(const el of $('chat').querySelectorAll('.msg[data-id]')){const message=S.messages.find(m=>String(m.id)===el.dataset.id);if(message)mediaComposer.renderVoice(el,message);}},
   onVoiceReady:(mid,asset)=>{const message=S.messages.find(m=>m.id===mid);if(!message)return;message.voice={status:'ready',asset};message.attachments=[...(message.attachments || []).filter(a=>!a.generated),asset];cacheChatWindow();if(wasAtBottom)requestAnimationFrame(()=>anchorBottom());}});
 const voicePicker=CompanionVoices.init({toast,identity:()=>S.account?.csrf_token || ''});
@@ -1509,16 +1510,25 @@ function positionMessageActions(x=20,y=80) {
 }
 function openMessageActions(message,x,y,element=null,keyboard=false) {
   if(!Number.isSafeInteger(message.id) || message.localOnly || message.pending)return;
+  message={...message,...S.messages.find(m=>m.id===message.id)};
   closeMessageActions();messageActionTarget=message;
   messageActionEl=element || Array.from($('chat').querySelectorAll('.msg[data-id]')).find(el=>el.dataset.id===String(message.id));
   if(document.activeElement===$('input'))$('input').blur();
   messageActionEl?.classList.add('message-selected');
+  if(messageActionEl)messageActionEl.dataset.voicePressUntil=String(Date.now()+700);
   const body=messageActionEl?.querySelector('.body'),selection=window.getSelection?.();
-  messageSelectedText=body?.innerText || displayMessage(message);
-  if(body && selection && document.createRange){const range=document.createRange();range.selectNodeContents(body);selection.removeAllRanges();selection.addRange(range);}
+  const voiceOnly=messageActionEl?.classList.contains('voice-only');
+  messageSelectedText=(voiceOnly ? mediaComposer.transcriptText(messageActionEl) : body?.innerText) || displayMessage(message);
+  if(body && !voiceOnly && selection && document.createRange){const range=document.createRange();range.selectNodeContents(body);selection.removeAllRanges();selection.addRange(range);}
   const mention=$('message-mention-action');
   mention.classList.toggle('hidden',!S.group || message.role!=='assistant' || !S.group.members?.some(m=>m.persona_id===message.sender_id));
+  const voice=mediaComposer.voiceAction(message,messageActionEl),speak=$('message-voice-action');
+  speak.classList.toggle('hidden',!voice);speak.disabled=!!voice?.disabled;speak.querySelector('span').textContent=voice?.label || '听语音';
+  const transcript=$('message-transcript-action');transcript.classList.toggle('hidden',!mediaComposer.canTranscribe(messageActionEl));
+  transcript.querySelector('span').textContent=mediaComposer.transcriptShown(messageActionEl)?'收起文字':'转文字';
+  $('message-voice-error-action').classList.toggle('hidden',!mediaComposer.speechState(message)?.error);
   const menu=$('message-actions');menu.classList.remove('hidden');
+  menu.style.setProperty('--menu-columns',Math.min(4,Array.from(menu.children).filter(el=>!el.classList.contains('hidden')).length));
   positionMessageActions(x,y);
   if(keyboard)$('message-copy-action').focus({preventScroll:true});
 }
@@ -1527,13 +1537,14 @@ function bindMessageActions(el,message) {
   let timer=null,start=null;
   const cancel=()=>{clearTimeout(timer);timer=null;if(activePressCancel===cancel)activePressCancel=null;};
   el.addEventListener('pointerdown',event=>{
-    if(event.button!==0 || event.target.closest?.('button,a,input'))return;
+    if(event.button!==0 || event.target.closest?.('button:not(.voice-bubble),a,input'))return;
     if(messageActionEl===el)return; // Keep the native text selection handles usable.
     activePressCancel?.();activePressCancel=cancel;
     start={x:event.clientX,y:event.clientY};
     timer=setTimeout(()=>{timer=null;openMessageActions(message,start.x,start.y,el);},480);
   });
   el.addEventListener('pointermove',event=>{if(start && Math.hypot(event.clientX-start.x,event.clientY-start.y)>8)cancel();});
+  el.addEventListener('pointerup',()=>{if(messageActionEl===el)el.dataset.voicePressUntil=String(Date.now()+700);});
   for(const event of ['pointerup','pointercancel','pointerleave'])el.addEventListener(event,cancel);
   el.addEventListener('contextmenu',event=>{event.preventDefault();cancel();if(messageActionEl!==el)openMessageActions(message,event.clientX,event.clientY,el);});
   el.addEventListener('keydown',event=>{
@@ -2946,7 +2957,7 @@ function renderMsg(role, content, thinking, id, message = null) {
   el.appendChild(text);
   if(message?.attachments?.length || message?.media_drafts?.length){
     if(!text.textContent)text.classList.add('hidden');
-    mediaComposer.renderAttachments(el,message.attachments?.length ? message.attachments : message.media_drafts);
+    mediaComposer.renderAttachments(el,message.attachments?.length ? message.attachments : message.media_drafts,{...message,id,role,content});
     if(message.pending){const status=document.createElement('span');status.className='media-pending';status.textContent='附件处理中，等待发送…';el.appendChild(status);}
   }
   if (S.group && role === 'assistant' && message?.sender_id) {
@@ -3826,6 +3837,17 @@ $('group-cancel').onclick=()=> $('dialog-group').classList.add('hidden');
 $('composer-quote-cancel').onclick=()=>{S.quote=null;renderComposerQuote();$('input').focus();};
 $('message-quote-action').onclick=()=>{if(messageActionTarget)selectQuote(messageActionTarget);};
 $('message-copy-action').onclick=copyMessage;
+$('message-voice-action').onclick=()=>{
+  const message=messageActionTarget,element=messageActionEl;closeMessageActions();
+  if(message?.role==='assistant' && element)mediaComposer.requestVoice(element,message);
+};
+$('message-transcript-action').onclick=()=>{
+  const message=messageActionTarget,element=messageActionEl;closeMessageActions();
+  if(message && element){mediaComposer.toggleTranscript(element,message);if(wasAtBottom)requestAnimationFrame(()=>anchorBottom());}
+};
+$('message-voice-error-action').onclick=()=>{
+  const error=messageActionTarget && mediaComposer.speechState(messageActionTarget)?.error;closeMessageActions();if(error)toast(error,6000);
+};
 $('message-mention-action').onclick=()=>{
   const message=messageActionTarget;closeMessageActions();
   if(S.group && message?.role==='assistant')insertMentionShortcut([message.sender_id]);

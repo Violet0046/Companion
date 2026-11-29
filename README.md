@@ -83,7 +83,7 @@ COMPANION_SPEECH_MODEL=bigmodel
 COMPANION_SPEECH_RESOURCE_ID=volc.seedasr.sauc.duration
 COMPANION_TTS_URL=https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming
 COMPANION_TTS_MODEL=doubao-seed-tts-3.0
-COMPANION_TTS_LANGUAGE=zh-CN
+COMPANION_TTS_LANGUAGE=zh
 ```
 
 `SPEECH_URL`、`SPEECH_RESOURCE_ID` 留空时按 `SPEECH_MODE` 选用原有默认值；上方示例用于 `streaming`，`flash` 的默认地址为 `https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash`、资源为 `volc.bigasr.auc_turbo`。`SPEECH_MODEL` 对应请求的 `model_name`，识别版本和规格由资源ID选择。`TTS_URL` 是完整地址模板，音色ID会编码后替换 `{voice_id}`；`TTS_MODEL` 对应请求的 `model_id`。修改这些项后重启服务。同协议的新模型/服务地址可以只改配置；协议不同的服务仍须新增适配，不能仅将2.0模型名填入3.0接口，或将语音地址换成聊天的 `/chat/completions`。
@@ -98,7 +98,11 @@ COMPANION_TTS_VOICES='[{"id":"multi_female_tuanzi_v3_uranus_bigtts","name":"团�
 
 换用非 `doubao-seed-tts-3.0` 模型时不会自动提供内置3.0列表，应配置匹配的初始音色与可选列表。保存音色选择不会调用付费API，也不自动开启语音回复；从列表移除的已选音色会提示用户重新选择，不会悄悄替换。音色列表不保证账号已经获得使用权限，须在供应商控制台核对。`COMPANION_TTS_INSTRUCTIONS` 是服务器共用的简短表达指令，最多160字，默认留空。
 
-默认不自动合成；角色回复下的“听语音”首次点击才创建任务。角色资料页可开启“语音回复”，此后新回复自动合成并显示播放器，私聊和群聊共用该角色的设置。历史文字不会因开关开启而批量补做语音。自动合成完成后不自动外放，用户点击播放；手动点播会尝试播放，浏览器限制自动播放时可直接点击播放器。
+TTS-3.0 的普通话语言码为 `zh`，美式英语为 `en`，不能直接使用 `zh-CN`。应用对旧配置 `zh-CN` / `en-US` 自动转换，其他模型保持原配置。服务返回的结构化错误码、参数位置、请求ID写入调用记录，不记录供应商原始错误正文或Key。
+
+默认不自动合成；长按已保存的角色文字回复，选择“听语音”才创建任务，用户消息没有此选项。合成成功后显示紧凑的时长与声波气泡，点击播放／暂停；长按气泡选择“转文字”可展开原回复，再次长按可收起。录音消息同样支持长按“转文字”，直接显示发送时已保存的转写，不重复识别。原始回复和转写均持久保存，切换展示不调用付费接口。桌面端可右键或用菜单键操作。
+
+角色资料页可开启“语音回复”，此后新回复自动合成为语音气泡，私聊和群聊共用该角色的设置。历史文字不会因开关开启而批量补做语音，不随机触发合成。生成后不自动外放，用户点击气泡播放。合成失败保留文字，长按可查看失败原因或在尝试额度内重试，不在每条消息下常驻播放按钮或错误面板。
 
 音频持久保存在数据库同级 `media/` 中，并关联原消息 ID。同一条回复重复点击、网络重试、刷新或更换设备，均读取已生成的同一音频，不再次调用 TTS；即使关闭自动语音或移除 TTS Key，已有音频仍可播放。更改服务器默认音色只影响后续合成，历史音频保留。备份须同时保存数据库和 `media/`。彻底删除角色或删除群聊时，关联语音随聊天记录一起清理。
 
