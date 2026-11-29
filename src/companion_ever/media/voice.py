@@ -13,6 +13,7 @@ from companion_ever.infrastructure.database.connection import transaction
 from companion_ever.infrastructure.speech import SpeechError, SpeechSynthesizer
 from companion_ever.media.voices import catalogue
 from companion_ever.media.audio import mp3_duration
+from companion_ever.media.spoken_text import spoken_text
 
 
 def billed_characters(text):
@@ -89,7 +90,9 @@ class VoiceService:
             if old and old['status'] in ('ready','running'):return self.states(user,[mid])[mid]
             if not self.configured:raise ValueError('服务器尚未配置语音合成')
             if not self.setting(user,message['sender_id'])['voice_available']:raise ValueError('该角色的音色已停用，请在角色资料中重新选择')
-            size=billed_characters(message['content'])
+            text=spoken_text(message['content'])
+            if not text:raise ValueError('这条回复只有动作描写，没有可朗读的内容')
+            size=billed_characters(text)
             if not 0<size<=self.config.max_tts_characters:raise ValueError('这条回复超过单条语音字数上限，请直接阅读文字')
             if old and old['status']=='failed' and old['attempt']>=3:raise LimitExceeded('tts_attempt_limit','这条回复已达到三次合成尝试上限')
             used=self.media.usage(user)
@@ -117,7 +120,9 @@ class VoiceService:
                 if not settings['voice_available']:raise ValueError('该角色的音色已停用，请在角色资料中重新选择')
                 if not job['manual'] and not settings['enabled']:
                     raise ValueError('已关闭该角色的语音回复')
-                size=billed_characters(message['content'])
+                text=spoken_text(message['content'])
+                if not text:raise ValueError('这条回复只有动作描写，没有可朗读的内容')
+                size=billed_characters(text)
                 if not 0<size<=self.config.max_tts_characters:raise ValueError('回复超过单条语音字数上限，请阅读文字')
                 used=self.media.usage(job['user_id'])
                 if used['tts_characters']+size>self.config.daily_tts_characters:raise ValueError('今日语音合成字数额度已用完，文字回复已保留')
@@ -129,7 +134,7 @@ class VoiceService:
             token=uuid.uuid4().hex;digest=hashlib.sha256(message['content'].encode()).hexdigest()
             self.conn.execute("UPDATE voice_reply SET status='running',attempt=attempt+1,voice_id=?,model=?,instructions=?,source_hash=?,lease_token=?,lease_until=? WHERE id=?",
                               (settings['resolved_voice_id'],self.config.tts_model,self.config.tts_instructions,digest,token,time.time()+120,job['id']))
-            return {**job,'token':token,'text':message['content'],'size':size,'source_hash':digest,
+            return {**job,'token':token,'text':text,'size':size,'source_hash':digest,
                     'voice_id':settings['resolved_voice_id'],'model':self.config.tts_model,'instructions':self.config.tts_instructions,'persona_id':message['sender_id']}
 
     def process_one(self):

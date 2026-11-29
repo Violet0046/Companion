@@ -120,7 +120,6 @@ class AppContext:
             self.services.media = MediaService(self.conn,self.cfg.media,self.cfg.db_path.parent/'media',
                 self.services.conversation,self.llm,tz_offset_hours=self.cfg.tz_offset_hours)
         self.services.generation.media=self.services.media
-        self.services.prompt.media=self.services.media
         self.services.media.call_logs=self.call_logs
         if self.services.voice is None:self.services.voice=VoiceService(self.services.media)
         self.services.voice.call_logs=self.call_logs

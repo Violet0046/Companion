@@ -12,6 +12,7 @@ DEFAULT_VOICES = (
     ('multi_male_m191_v3_uranus_bigtts', '云舟'),
     ('multi_male_youyoujunzi_v3_uranus_bigtts', '悠悠君子'),
     ('multi_male_yangguangqingnian_v3_uranus_bigtts', '阳光青年'),
+    ('S_XpTEwhGm2', '金主训'),
 )
 
 # Public samples linked by the official TTS3 voice catalogue; no synthesis call.

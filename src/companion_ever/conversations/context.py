@@ -57,7 +57,6 @@ class PromptService:
         self.recent_message_limit = recent_message_limit
         self.history_max_messages = history_max_messages
         self.summary_service = summary_service
-        self.media = None
 
     def build(
         self,
@@ -139,15 +138,6 @@ class PromptService:
                 "content": msg.content if msg.id == current_message_id else self._render_message(msg),
             })
 
-        if self.media is not None:
-            # Attach originals only to their own user turn, with a bounded recent budget.
-            remaining=4
-            for msg, native in reversed(list(zip(history,messages[2:]))):
-                parts=self.media.image_parts(user_id,[{'id':msg.id,'attachments':msg.attachments}],limit=remaining)
-                if parts:
-                    native['content']=[{'type':'text','text':native['content']},*parts]
-                    remaining-=len(parts)//2
-
         self._check_invariants(
             user_id, persona_id, system_prompt, messages,
             related_notes=related_notes,
@@ -181,9 +171,6 @@ class PromptService:
         if derived:payload['summaries']=derived
         if external_payload:payload['external_context']=external_payload
         content=json.dumps(payload,ensure_ascii=False)
-        if self.media is not None:
-            parts=self.media.image_parts(user,history)
-            if parts:content=[{'type':'text','text':content},*parts]
         return {'system_prompt':system,'messages':[{'role':'system','content':system},
             {'role':'user','content':content}]}
 

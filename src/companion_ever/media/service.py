@@ -253,20 +253,6 @@ class MediaService:
         self.conn.execute('UPDATE conversation_log SET media_json=? WHERE id=?',
                           (json.dumps(metadata,ensure_ascii=False),message_id))
 
-    def image_parts(self, user, messages, limit=4):
-        parts = []
-        for message in reversed(messages):
-            for asset in message.get('attachments',[]):
-                if asset['kind']!='image' or len(parts)>=limit*2:
-                    continue
-                row = self.owned(user,asset['id'])
-                if row['message_id']!=message['id']:
-                    raise PermissionError('附件与消息不匹配')
-                data = base64.b64encode(self.path(row['id']).read_bytes()).decode()
-                parts.extend([{'type':'text','text':f"以下图片属于消息 {message['id']}"},
-                              {'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+data}}])
-        return parts
-
     def cleanup(self):
         with transaction(self.conn):
             self.conn.execute("DELETE FROM media_asset WHERE message_id IS NULL AND lease_until<? AND created_at<datetime('now','-1 day')",(time.time(),))
