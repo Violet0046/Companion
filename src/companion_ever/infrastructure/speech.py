@@ -18,9 +18,13 @@ class SpeechError(ValueError):
 
 
 class SpeechRecognizer:
-    def __init__(self, api_key, mode='flash'):
+    def __init__(self, api_key, mode='flash', *, url='', model='bigmodel', resource_id=''):
         self.api_key = api_key
         self.mode=mode
+        self.url=url or ('wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream' if mode=='streaming' else
+                         'https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash')
+        self.model=model
+        self.resource_id=resource_id or ('volc.seedasr.sauc.duration' if mode=='streaming' else 'volc.bigasr.auc_turbo')
 
     def transcribe(self, data):
         if not self.api_key:
@@ -29,12 +33,12 @@ class SpeechRecognizer:
             return self._streaming(data)
         try:
             response = httpx.post(
-                'https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash',
-                headers={'X-Api-Key': self.api_key, 'X-Api-Resource-Id': 'volc.bigasr.auc_turbo',
+                self.url,
+                headers={'X-Api-Key': self.api_key, 'X-Api-Resource-Id': self.resource_id,
                          'X-Api-Request-Id': uuid.uuid4().hex, 'X-Api-Sequence': '-1'},
                 json={'user': {'uid': 'companion'}, 'audio': {'data': base64.b64encode(data).decode(),
                       'format':'wav','rate':16000,'bits':16,'channel':1},
-                      'request': {'model_name': 'bigmodel', 'enable_itn': True, 'enable_punc': True}},
+                      'request': {'model_name': self.model, 'enable_itn': True, 'enable_punc': True}},
                 timeout=60,
             )
             response.raise_for_status()
@@ -59,11 +63,11 @@ class SpeechRecognizer:
             with wave.open(io.BytesIO(data)) as audio:
                 pcm=audio.readframes(audio.getnframes())
             request={'user':{'uid':'companion'},'audio':{'format':'pcm','codec':'raw','rate':16000,'bits':16,'channel':1},
-                     'request':{'model_name':'bigmodel','enable_itn':True,'enable_punc':True}}
-            headers={'X-Api-Key':self.api_key,'X-Api-Resource-Id':'volc.seedasr.sauc.duration',
+                     'request':{'model_name':self.model,'enable_itn':True,'enable_punc':True}}
+            headers={'X-Api-Key':self.api_key,'X-Api-Resource-Id':self.resource_id,
                      'X-Api-Request-Id':str(uuid.uuid4()),'X-Api-Sequence':'-1'}
             deadline=time.monotonic()+60
-            with connect('wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream',additional_headers=headers,
+            with connect(self.url,additional_headers=headers,
                          open_timeout=10,close_timeout=2,max_size=4*1024*1024) as socket:
                 socket.send(asr_packet(1,json.dumps(request).encode(),json_payload=True))
                 def send_audio():
@@ -88,7 +92,7 @@ class SpeechRecognizer:
         except SpeechError:
             raise
         except (WebSocketException,TimeoutError,OSError,ValueError,TypeError,AttributeError,struct.error):
-            raise SpeechError('流式语音识别暂不可用，请检查语音Key及流式识别2.0开通权限') from None
+            raise SpeechError('流式语音识别暂不可用，请检查语音Key、服务配置及开通权限') from None
         finally:
             stop.set()
             if sender is not None:sender.join(timeout=2)
@@ -118,18 +122,20 @@ def asr_response(frame):
 
 
 class SpeechSynthesizer:
-    def __init__(self,api_key):
+    def __init__(self,api_key,*,url='https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming',
+                 model='doubao-seed-tts-3.0',language='zh-CN'):
         self.api_key=api_key
+        self.url=url;self.model=model;self.language=language
 
     def synthesize(self,text,voice_id,instructions=''):
         if not self.api_key:raise SpeechError('服务器尚未配置语音合成')
-        payload={'text':text,'model_id':'doubao-seed-tts-3.0','language_code':'zh-CN',
+        payload={'text':text,'model_id':self.model,'language_code':self.language,
                  'output_format':{'format':'mp3','sample_rate':24000,'bit_rate':64000},
                  'enable_markdown_filter':True}
         if instructions.strip():payload['voice_settings']={'instructions':[instructions.strip()]}
         data=bytearray();finished=False;deadline=time.monotonic()+60
         try:
-            with httpx.stream('POST','https://voice.cn-beijing.volces.com/api/v3/text-to-speech/'+quote(voice_id,safe='')+'/streaming',
+            with httpx.stream('POST',self.url.replace('{voice_id}',quote(voice_id,safe='')),
                               headers={'X-Api-Key':self.api_key,'X-Request-Id':str(uuid.uuid4())},json=payload,timeout=20) as response:
                 response.raise_for_status()
                 for line in response.iter_lines():
@@ -146,6 +152,6 @@ class SpeechSynthesizer:
                     elif event.get('event')=='error':raise SpeechError('语音合成服务未完成请求，请检查音色和权限')
         except SpeechError:raise
         except (httpx.HTTPError,ValueError,KeyError,TypeError,AttributeError):
-            raise SpeechError('语音合成服务暂不可用，请检查TTS Key、3.0音色及服务开通状态') from None
+            raise SpeechError('语音合成服务暂不可用，请检查TTS Key、模型、音色及服务开通状态') from None
         if not finished or not data:raise SpeechError('语音合成响应不完整，请重试')
         return bytes(data)

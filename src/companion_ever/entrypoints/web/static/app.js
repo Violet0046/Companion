@@ -1918,6 +1918,7 @@ function renderProfile(user, persona, info) {
       <div class="row"><span>置顶聊天</span><label class="switch-row switch-inline"><input type="checkbox" id="profile-pin" role="switch" aria-label="置顶聊天"><i class="switch" aria-hidden="true"></i></label></div>
       <div class="row"><span>主动联系</span><label class="switch-row switch-inline"><input type="checkbox" id="btn-proactive" role="switch" aria-label="主动联系" aria-busy="true" disabled><i class="switch" aria-hidden="true"></i></label></div>
       <div class="row"><span>语音回复<small class="voice-setting-hint" id="voice-setting-hint">新回复自动合成，点击播放</small></span><label class="switch-row switch-inline"><input type="checkbox" id="profile-voice" role="switch" aria-label="语音回复" disabled><i class="switch" aria-hidden="true"></i></label></div>
+      <label class="row voice-choice-row"><span>角色音色</span><span class="row-val"><select id="profile-voice-id" class="voice-select" aria-label="角色音色" disabled><option>加载中…</option></select><span class="chev" aria-hidden="true">›</span></span></label>
       ${S.debug ? '<div class="row" id="row-relation"><span>后台记忆</span><span class="row-val">任务状态 <span class="chev">›</span></span></div>' : ''}
     </div>
     <div class="dlg-danger">
@@ -1933,7 +1934,7 @@ function renderProfile(user, persona, info) {
   if (S.debug && maintenance) maintenance.onclick = () => openRelation(user, persona);
   q('btn-persona-delete').onclick = () => deletePersona(user, persona);
   bindPin(q('profile-pin'),user,persona);
-  bindVoiceSetting(q('profile-voice'),q('voice-setting-hint'),user,persona);
+  bindVoiceSetting(q('profile-voice'),q('voice-setting-hint'),q('profile-voice-id'),user,persona);
   const initiative=q('btn-proactive');
   if (initiative) {
     const owner=cacheOwner(),actor=S.account?.csrf_token;
@@ -1961,19 +1962,34 @@ function renderProfile(user, persona, info) {
   }
 }
 
-function bindVoiceSetting(toggle,hint,user,persona){
+function bindVoiceSetting(toggle,hint,select,user,persona){
   const actor=S.account?.csrf_token,request=S.profileRequest,path=personaScope(user,persona)+'/voice';
   const current=()=>actor===S.account?.csrf_token && request===S.profileRequest && toggle.isConnected;
-  api(path).then(state=>{
-    if(!current())return;toggle.checked=state.enabled;toggle.disabled=!state.configured;
-    hint.textContent=state.configured?'新回复自动合成，点击播放':'语音服务暂未开启';
-    toggle.onchange=async()=>{
-      const enabled=toggle.checked;toggle.disabled=true;
-      try{const next=await api(path,{method:'PUT',body:JSON.stringify({enabled})});if(current())toggle.checked=next.enabled;toast(next.enabled?'已开启，此后新回复会自动生成语音':'已关闭自动语音，可对单条回复点“听语音”');}
-      catch(error){if(current()){toggle.checked=!enabled;toast(error.message || '设置失败');}}
-      finally{if(current())toggle.disabled=false;}
-    };
-  }).catch(()=>{if(current())hint.textContent='语音设置暂不可用';});
+  let saved=null;
+  function apply(state){
+    if(!current())return;saved=state;toggle.checked=state.enabled;toggle.disabled=!state.enabled && (!state.configured || !state.voice_available);
+    hint.textContent=!state.voice_available?'请重新选择角色音色':state.configured?'新回复自动合成，点击播放':'语音服务暂未开启，可先选择音色';
+    const voices=state.voices || [],fallback=voices.find(v=>v.id===state.default_voice_id);
+    select.replaceChildren();
+    for(const voice of [{id:'',name:`跟随默认${fallback?'（'+fallback.name+'）':''}`},...voices]){
+      const option=document.createElement('option');option.value=voice.id;option.textContent=voice.name;select.appendChild(option);
+    }
+    if(state.voice_id && !voices.some(v=>v.id===state.voice_id)){
+      const option=document.createElement('option');option.value=state.voice_id;option.textContent='原音色已停用';option.disabled=true;select.appendChild(option);
+    }
+    select.value=state.voice_id || '';select.disabled=!voices.length;
+  }
+  async function save(payload){
+    toggle.disabled=true;select.disabled=true;
+    try{
+      const next=await api(path,{method:'PUT',body:JSON.stringify(payload)});
+      if(!current())return;apply(next);
+      toast('voice_id' in payload?'音色已更新，已保存的语音保留原音色':next.enabled?'已开启，此后新回复会自动生成语音':'已关闭自动语音，可对单条回复点“听语音”');
+    }catch(error){if(current()){if(saved)apply(saved);toast(error.message || '设置失败');}}
+  }
+  toggle.onchange=()=>save({enabled:toggle.checked});
+  select.onchange=()=>save({voice_id:select.value});
+  api(path).then(apply).catch(()=>{if(current()){hint.textContent='语音设置暂不可用';select.options[0].textContent='暂不可用';}});
 }
 
 /* ---------- 后台记忆任务（仅调试入口） ---------- */

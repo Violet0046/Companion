@@ -19,7 +19,7 @@ from companion_ever.infrastructure.llm.json_output import strip_thinking
 from companion_ever.entrypoints.web.deps import resolve_target
 from companion_ever.accounts.service import AuthError, COOKIE
 from companion_ever.accounts.usage import LimitExceeded
-from companion_ever.entrypoints.web.schemas import ChatIn, CloseSessionIn, CloseSessionOut, ReadIn, ProactiveIn
+from companion_ever.entrypoints.web.schemas import ChatIn, CloseSessionIn, CloseSessionOut, ReadIn, ProactiveIn, VoiceSettingIn
 from companion_ever.memory.extraction.sessions import SessionCloseReport
 
 router = APIRouter()
@@ -60,8 +60,8 @@ def voice_setting(request:Request,user_id:str,persona_id:str):
 
 
 @router.put('/api/persona/{user_id}/{persona_id}/voice')
-def set_voice_setting(request:Request,user_id:str,persona_id:str,payload:ProactiveIn):
-    try:return _authorized_ctx(request,user_id,persona_id).services.voice.setting(user_id,persona_id,payload.enabled)
+def set_voice_setting(request:Request,user_id:str,persona_id:str,payload:VoiceSettingIn):
+    try:return _authorized_ctx(request,user_id,persona_id).services.voice.setting(user_id,persona_id,payload.enabled,voice_id=payload.voice_id)
     except ValueError as exc:raise HTTPException(409,str(exc)) from exc
 
 

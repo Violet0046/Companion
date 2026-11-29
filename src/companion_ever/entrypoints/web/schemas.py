@@ -23,6 +23,11 @@ class ChatIn(BaseModel):
         return self
 
 
+class VoiceSettingIn(BaseModel):
+    enabled: bool | None = None
+    voice_id: str | None = Field(default=None,max_length=160)
+
+
 class CloseSessionIn(BaseModel):
     """结束当前 session（写 sentinel + 触发记忆抽取）。"""
 

@@ -75,7 +75,26 @@ COMPANION_TTS_API_KEY=你的TTS3服务Key
 
 如果同一个语音 Key 已同时授权这两项服务，可以在两项配置里使用相同值；也可以分别管理。以各服务控制台提供的凭据为准，不填写聊天模型 `ep-...` 接入点 ID。聊天模型的 `OPENAI_API_KEY`、`OPENAI_BASE_URL` 和 `COMPANION_LLM_MODEL` 保持现有配置。ASR 与 TTS 可单独开通，先只填写 TTS Key 即可体验文字回复转语音。
 
-默认音色是官方3.0示例中的 `multi_female_tuanzi_v3_uranus_bigtts`，可以用 `COMPANION_TTS_VOICE_ID` 换成账号已授权的其他3.0音色。不能混用1.0/2.0音色。`COMPANION_TTS_INSTRUCTIONS` 可设置最多160字的表达方式，默认留空。当前角色共用服务器配置的音色与表达指令。
+语音接口配置独立于聊天模型，地址与版本均可通过 `.env` 修改：
+
+```dotenv
+COMPANION_SPEECH_URL=wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream
+COMPANION_SPEECH_MODEL=bigmodel
+COMPANION_SPEECH_RESOURCE_ID=volc.seedasr.sauc.duration
+COMPANION_TTS_URL=https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming
+COMPANION_TTS_MODEL=doubao-seed-tts-3.0
+COMPANION_TTS_LANGUAGE=zh-CN
+```
+
+`SPEECH_URL`、`SPEECH_RESOURCE_ID` 留空时按 `SPEECH_MODE` 选用原有默认值；上方示例用于 `streaming`，`flash` 的默认地址为 `https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash`、资源为 `volc.bigasr.auc_turbo`。`SPEECH_MODEL` 对应请求的 `model_name`，识别版本和规格由资源ID选择。`TTS_URL` 是完整地址模板，音色ID会编码后替换 `{voice_id}`；`TTS_MODEL` 对应请求的 `model_id`。修改这些项后重启服务。同协议的新模型/服务地址可以只改配置；协议不同的服务仍须新增适配，不能仅将2.0模型名填入3.0接口，或将语音地址换成聊天的 `/chat/completions`。
+
+每个角色可在资料页的「角色音色」中独立选择，私聊、群聊以及手动点播均使用该角色的选择；选择会保存到服务器数据库，更换设备仍保留。可选「跟随默认」，默认音色由 `COMPANION_TTS_VOICE_ID` 设置（初始为团子 `multi_female_tuanzi_v3_uranus_bigtts`）。内置常用[官方3.0音色](https://docs.volcengine.com/docs/doubao-voice/voice-list-3-0-1?lang=zh)：小何、团子、温柔小雅、知性女声、温柔淑女、小天、云舟、悠悠君子、阳光青年。部署者可用下方JSON列表覆盖，以限制为账号已授权的音色或添加复刻音色：
+
+```dotenv
+COMPANION_TTS_VOICES='[{"id":"multi_female_tuanzi_v3_uranus_bigtts","name":"团子"},{"id":"multi_female_wenrouxiaoya_v3_uranus_bigtts","name":"温柔小雅"}]'
+```
+
+列表中的 `name` 是用户看到的名称，`id` 是实际合成音色；默认音色自动加入列表，`[]` 仅提供默认音色。换用非 `doubao-seed-tts-3.0` 模型时不会自动提供内置3.0列表，应配置匹配的默认音色与可选列表。保存音色选择不会调用付费API，也不自动开启语音回复；从列表移除的已选音色会提示用户重新选择，不会悄悄替换。音色列表不保证账号已经获得使用权限，须在供应商控制台核对。`COMPANION_TTS_INSTRUCTIONS` 是服务器共用的简短表达指令，最多160字，默认留空。
 
 默认不自动合成；角色回复下的“听语音”首次点击才创建任务。角色资料页可开启“语音回复”，此后新回复自动合成并显示播放器，私聊和群聊共用该角色的设置。历史文字不会因开关开启而批量补做语音。自动合成完成后不自动外放，用户点击播放；手动点播会尝试播放，浏览器限制自动播放时可直接点击播放器。
 
@@ -83,7 +102,7 @@ COMPANION_TTS_API_KEY=你的TTS3服务Key
 
 默认每账号每天最多合成2000个计费字符，单条最多1200个，可通过 `COMPANION_DAILY_TTS_CHARACTERS`、`COMPANION_MAX_TTS_CHARACTERS` 调整。按[官方计数方式](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-intro?lang=zh)估算额度：汉字每字计2，字母、假名、标点、空格等每个计1；实际账单以服务商为准。合成失败也占本次预扣额度，单条最多尝试三次，失败不自动反复调用；重新启动会保留未开始的队列，对中断的合成明确显示失败供手动重试。文字回复始终保留，记忆整理沿用文字，不再识别生成的音频。
 
-升级时先在项目目录执行 `.venv/bin/python -m pip install -e .` 安装依赖，再修改 `.env`、重启服务并重新打开网页。此版数据库升级至v19，先生成 `.bak-before-voice-*` 备份；真实 Key 与音色权限须在开通后联调，本地测试不调用付费服务。
+升级时先在项目目录执行 `.venv/bin/python -m pip install -e .` 安装依赖，再修改 `.env`、重启服务并重新打开网页。当前数据库版本v20，升级角色音色前生成 `.bak-before-role-voices-*` 备份；已有开关和音频保留，未单独设置音色的角色沿用全局默认值。修改音色只影响尚未开始的合成任务；已开始的任务和已保存的音频不变，不会批量重新计费。真实 Key 与音色权限须在开通后联调，本地测试不调用付费服务。
 
 ## 账号与数据隔离
 
@@ -131,7 +150,7 @@ HTTPS 部署保持 `COMPANION_WEB_SECURE_COOKIE=1`；反向代理时可将 `COMP
 
 新建角色使用独立随机 ID，显示名不再作为身份。原有角色沿用不可变的旧标识，保持历史、通知定位和缓存兼容；彻底删除后同名新建会分配全新 ID，不继承旧聊天、群成员身份或记忆。旧任务使用原 ID 和原执行凭据，不能写入新角色。CLI 的 `--persona` 可输入有效角色的名字或内部 ID，仅在命令入口解析；后台任务和 Web 请求始终使用精确 ID。
 
-角色内部 ID 与置顶字段在数据库版本17引入，当前程序自动升级至版本19；升级角色身份字段前生成 `.bak-before-role-identity-*` 备份，升级附件表前生成 `.bak-before-media-*` 备份。服务端数据删除完成后接口才返回成功，不增加后台删除队列，也无需等待旧模型调用结束。
+角色内部 ID 与置顶字段在数据库版本17引入，当前程序自动升级至版本20；升级角色身份字段前生成 `.bak-before-role-identity-*` 备份，升级附件表前生成 `.bak-before-media-*` 备份。服务端数据删除完成后接口才返回成功，不增加后台删除队列，也无需等待旧模型调用结束。
 
 ## 群聊、引用与角色主动联系
 
@@ -284,7 +303,7 @@ systemctl is-active tongxing
 
 健康检查应返回 JSON，服务状态应为 `active`。图片消息新增了 Pillow 依赖（导入名为 `PIL`），更新代码后须执行上述依赖安装步骤。如果应用因 `ModuleNotFoundError: No module named 'PIL'` 启动失败并导致 nginx 返回502，在项目目录重新执行 `.venv/bin/python -m pip install -e .`，安装成功后重启即可；启动报错可用 `journalctl -u tongxing -n 70 --no-pager` 查看。
 
-保留服务器原有 `.env` 与数据库，按模板检查新增配置，不用示例配置覆盖私人配置。当前 schema v19，启动时执行需要的迁移；升级路径在改动数据库前创建一致性备份，旧代码不应直接打开更高版本数据库。
+保留服务器原有 `.env` 与数据库，按模板检查新增配置，不用示例配置覆盖私人配置。当前 schema v20，启动时执行需要的迁移；升级路径在改动数据库前创建一致性备份，旧代码不应直接打开更高版本数据库。
 
 `maintain backup` 使用 SQLite 备份接口，将已提交的 WAL 内容一起保存，并检查完整性与外键；输出位于原数据库旁的 `.bak-...` 文件。服务运行时不要删除 `.db-wal`、`.db-shm`，也不要仅复制主 `.db` 作为完整备份。
 

@@ -7,7 +7,7 @@ import re
 
 def migrate(conn):
     version = conn.execute('PRAGMA user_version').fetchone()[0]
-    if version > 19:
+    if version > 20:
         raise ValueError('数据库版本比当前程序新，拒绝降级运行')
     if version < 1:
         _migrate_jobs(conn)
@@ -48,6 +48,25 @@ def migrate(conn):
         _add_media(conn)
     if conn.execute('PRAGMA user_version').fetchone()[0] < 19:
         _add_voice_replies(conn)
+    if conn.execute('PRAGMA user_version').fetchone()[0] < 20:
+        _add_role_voices(conn)
+
+
+def _add_role_voices(conn):
+    from companion_ever.infrastructure.database.connection import transaction
+    path=conn.execute('PRAGMA database_list').fetchone()[2]
+    if path and conn.execute('SELECT 1 FROM user LIMIT 1').fetchone():
+        target=Path(path+'.bak-before-role-voices-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f'))
+        target.touch(mode=0o600,exist_ok=False)
+        backup=sqlite3.connect(target)
+        try:conn.backup(backup)
+        finally:backup.close()
+    with transaction(conn):
+        if 'voice_id' not in {r[1] for r in conn.execute('PRAGMA table_info(user_settings)')}:
+            conn.execute("ALTER TABLE user_settings ADD COLUMN voice_id TEXT NOT NULL DEFAULT ''")
+        if 'model' not in {r[1] for r in conn.execute('PRAGMA table_info(voice_reply)')}:
+            conn.execute("ALTER TABLE voice_reply ADD COLUMN model TEXT NOT NULL DEFAULT ''")
+        conn.execute('PRAGMA user_version=20')
 
 
 def _add_voice_replies(conn):

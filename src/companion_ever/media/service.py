@@ -37,7 +37,8 @@ class MediaService:
         self.root = Path(root)
         self.conversations = conversations
         self.llm = llm
-        self.speech = SpeechRecognizer(config.speech_api_key,config.speech_mode)
+        self.speech = SpeechRecognizer(config.speech_api_key,config.speech_mode,url=config.speech_url,
+                                       model=config.speech_model,resource_id=config.speech_resource_id)
         self.zone = timezone(timedelta(hours=tz_offset_hours))
         self.call_logs = None
 
@@ -183,12 +184,13 @@ class MediaService:
                 finally:
                     if self.call_logs is not None:
                         self.call_logs.append({'id':'call_'+uuid.uuid4().hex,'started_at':started_at,
-                            'layer':'media','model':'doubao-asr-'+self.config.speech_mode,'purpose':'speech_recognition',
+                            'layer':'media','model':self.speech.model,'purpose':'speech_recognition',
                             'status':'error' if failed else 'ok','duration_ms':round((time.perf_counter()-clock)*1000,2),
                             'user_id':user,'persona_id':self.scope(user,row['conversation_id'])['persona_id'] or '',
                             'generation_id':None,'job_id':None,'attempt_id':None,'attempt':1,'call_index':1,
                             'input_tokens':None,'output_tokens':None,'cached_input_tokens':None,
                             'audio_seconds':row['duration'],
+                            'speech_model':self.speech.model,'resource_id':self.speech.resource_id,
                             'error':{'kind':'speech_recognition','message':'语音识别未完成'} if failed else None})
             else:
                 with call_context('media',user,self.scope(user,row['conversation_id'])['persona_id'] or '',purpose='image_description'):

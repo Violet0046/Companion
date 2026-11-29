@@ -20,9 +20,11 @@
 from __future__ import annotations
 
 import os
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
+from urllib.parse import urlsplit
 
 
 
@@ -143,7 +145,14 @@ class BackgroundConfig:
 class MediaConfig:
     speech_api_key: str = ""
     speech_mode: str = 'flash'
+    speech_url: str = ''
+    speech_model: str = 'bigmodel'
+    speech_resource_id: str = ''
     tts_api_key: str = ''
+    tts_url: str = 'https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming'
+    tts_model: str = 'doubao-seed-tts-3.0'
+    tts_language: str = 'zh-CN'
+    tts_voices: list[dict] | None = None
     tts_voice_id: str = 'multi_female_tuanzi_v3_uranus_bigtts'
     tts_instructions: str = ''
     daily_tts_characters: int = 2000
@@ -163,6 +172,27 @@ class MediaConfig:
             raise ValueError('COMPANION_SPEECH_MODE 必须为 flash 或 streaming')
         if len(self.tts_instructions)>160:
             raise ValueError('语音表达指令最多160字')
+        for value,schemes,label in [(self.speech_url, ('wss',) if self.speech_mode=='streaming' else ('https',), 'COMPANION_SPEECH_URL'),
+                                    (self.tts_url, ('https',), 'COMPANION_TTS_URL')]:
+            if not value:continue
+            url=urlsplit(value.replace('{voice_id}','voice'))
+            if url.scheme not in schemes or not url.hostname or url.username or url.password or url.fragment or any(c.isspace() for c in value):
+                raise ValueError(label+' 地址格式无效或协议不匹配')
+        if not self.tts_url or '{' in self.tts_url.replace('{voice_id}','') or '}' in self.tts_url.replace('{voice_id}',''):
+            raise ValueError('COMPANION_TTS_URL 仅支持 {voice_id} 占位符')
+        if not self.tts_model.strip() or not self.speech_model.strip() or not self.tts_language.strip():
+            raise ValueError('语音模型和合成语种不能为空')
+        if any(c in self.speech_resource_id for c in '\r\n'):
+            raise ValueError('语音资源ID不能包含换行')
+        if self.tts_voices is not None:
+            if not isinstance(self.tts_voices,list) or len(self.tts_voices)>100:
+                raise ValueError('COMPANION_TTS_VOICES 必须是最多100项的JSON列表')
+            seen=set()
+            for item in self.tts_voices:
+                if not isinstance(item,dict) or any(not isinstance(item.get(k),str) or not item[k].strip() or len(item[k])>limit for k,limit in [('id',160),('name',40)]):
+                    raise ValueError('每个音色需要有效的 id 和 name')
+                if item['id'] in seen:raise ValueError('音色ID不能重复')
+                seen.add(item['id'])
 
 
 @dataclass(frozen=True)
@@ -273,7 +303,14 @@ class AppConfig:
             push_subject=env_source.get('COMPANION_PUSH_SUBJECT', ''),
             media=MediaConfig(speech_api_key=env_source.get('COMPANION_SPEECH_API_KEY', ''),
                 speech_mode=env_source.get('COMPANION_SPEECH_MODE','flash'),
+                speech_url=env_source.get('COMPANION_SPEECH_URL','').strip(),
+                speech_model=env_source.get('COMPANION_SPEECH_MODEL','bigmodel').strip(),
+                speech_resource_id=env_source.get('COMPANION_SPEECH_RESOURCE_ID','').strip(),
                 tts_api_key=env_source.get('COMPANION_TTS_API_KEY',''),
+                tts_url=env_source.get('COMPANION_TTS_URL','https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming').strip(),
+                tts_model=env_source.get('COMPANION_TTS_MODEL','doubao-seed-tts-3.0').strip(),
+                tts_language=env_source.get('COMPANION_TTS_LANGUAGE','zh-CN').strip(),
+                tts_voices=json.loads(env_source['COMPANION_TTS_VOICES']) if env_source.get('COMPANION_TTS_VOICES','').strip() else None,
                 tts_voice_id=env_source.get('COMPANION_TTS_VOICE_ID','multi_female_tuanzi_v3_uranus_bigtts').strip(),
                 tts_instructions=env_source.get('COMPANION_TTS_INSTRUCTIONS',''),
                 daily_tts_characters=int(env_source.get('COMPANION_DAILY_TTS_CHARACTERS','2000')),

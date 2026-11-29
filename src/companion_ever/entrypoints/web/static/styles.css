@@ -294,6 +294,10 @@ body {
 .reply-voice-button:disabled { opacity: .6; }
 .reply-voice-error { display: block; margin-top: 4px; color: var(--text-muted); font-size: 11px; }
 .voice-setting-hint { display: block; margin-top: 4px; font-size: 11px; color: var(--text-muted); font-weight: normal; }
+.voice-choice-row .row-val { min-width: 0; max-width: 65%; }
+.voice-select { min-width: 0; max-width: 100%; border: 0; border-radius: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 16px; text-align: right; text-overflow: ellipsis; appearance: none; cursor: pointer; padding: 8px 0 8px 8px; }
+.voice-select:disabled { opacity: .5; cursor: default; }
+.voice-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .draft-media .message-image { width: 72px; height: 72px; }
 .draft-media .message-image img { height: 72px; object-fit: cover; }
 .draft-media .message-audio { min-width: 72px; height: 72px; padding: 10px 4px; box-sizing: border-box; }

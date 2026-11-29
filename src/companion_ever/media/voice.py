@@ -11,6 +11,7 @@ import uuid
 from companion_ever.accounts.usage import LimitExceeded
 from companion_ever.infrastructure.database.connection import transaction
 from companion_ever.infrastructure.speech import SpeechError, SpeechSynthesizer
+from companion_ever.media.voices import catalogue
 
 
 def billed_characters(text):
@@ -22,7 +23,8 @@ def billed_characters(text):
 class VoiceService:
     def __init__(self,media):
         self.media=media;self.conn=media.conn;self.config=media.config
-        self.synthesizer=SpeechSynthesizer(self.config.tts_api_key)
+        self.synthesizer=SpeechSynthesizer(self.config.tts_api_key,url=self.config.tts_url,
+                                         model=self.config.tts_model,language=self.config.tts_language)
         self.call_logs=None;self._stop=threading.Event();self._thread=None
         self._lock=threading.Lock();self._active=None
 
@@ -30,16 +32,28 @@ class VoiceService:
     def configured(self):
         return bool(self.config.tts_api_key and self.config.tts_voice_id and self.config.daily_tts_characters)
 
-    def setting(self,user,persona,enabled=None):
+    def setting(self,user,persona,enabled=None,*,voice_id=None):
         with transaction(self.conn):
             self.media.conversations.authorizer.require_persona(user,persona)
+            voices=catalogue(self.config)
+            if voice_id is not None:
+                if voice_id and not any(v['id']==voice_id for v in voices):raise ValueError('该音色不在当前可选列表中')
+                self.conn.execute('INSERT INTO user_settings(user_id,persona_id,voice_id) VALUES(?,?,?) '
+                    'ON CONFLICT(user_id,persona_id) DO UPDATE SET voice_id=excluded.voice_id,updated_at=CURRENT_TIMESTAMP',
+                    (user,persona,voice_id))
             if enabled is not None:
                 if enabled and not self.configured:raise ValueError('服务器尚未配置语音合成')
                 self.conn.execute('INSERT INTO user_settings(user_id,persona_id,voice_reply) VALUES(?,?,?) '
                     'ON CONFLICT(user_id,persona_id) DO UPDATE SET voice_reply=excluded.voice_reply,updated_at=CURRENT_TIMESTAMP',
                     (user,persona,int(enabled)))
-            row=self.conn.execute('SELECT voice_reply FROM user_settings WHERE user_id=? AND persona_id=?',(user,persona)).fetchone()
-        return {'enabled':bool(row and row[0]),'configured':self.configured}
+            row=self.conn.execute('SELECT voice_reply,voice_id FROM user_settings WHERE user_id=? AND persona_id=?',(user,persona)).fetchone()
+            selected=row['voice_id'] if row else ''
+            resolved=selected or self.config.tts_voice_id
+            choice=next((v for v in voices if v['id']==resolved),None)
+            if enabled and choice is None:raise ValueError('请先选择当前可用的角色音色')
+        return {'enabled':bool(row and row['voice_reply']),'configured':self.configured,
+                'voice_id':selected,'resolved_voice_id':resolved,'voice_name':choice['name'] if choice else '原音色已停用',
+                'voice_available':choice is not None,'default_voice_id':self.config.tts_voice_id,'voices':voices}
 
     def _message(self,user,mid):
         row=self.conn.execute("SELECT * FROM conversation_log WHERE id=? AND user_id=? AND role='assistant' AND sender_kind='persona'",(mid,user)).fetchone()
@@ -67,6 +81,7 @@ class VoiceService:
             old=self.conn.execute('SELECT * FROM voice_reply WHERE message_id=?',(mid,)).fetchone()
             if old and old['status'] in ('ready','running'):return self.states(user,[mid])[mid]
             if not self.configured:raise ValueError('服务器尚未配置语音合成')
+            if not self.setting(user,message['sender_id'])['voice_available']:raise ValueError('该角色的音色已停用，请在角色资料中重新选择')
             size=billed_characters(message['content'])
             if not 0<size<=self.config.max_tts_characters:raise ValueError('这条回复超过单条语音字数上限，请直接阅读文字')
             if old and old['status']=='failed' and old['attempt']>=3:raise LimitExceeded('tts_attempt_limit','这条回复已达到三次合成尝试上限')
@@ -91,7 +106,9 @@ class VoiceService:
             try:
                 message=self._message(job['user_id'],job['message_id'])
                 if not self.configured:raise ValueError('语音合成尚未配置，文字回复已保留')
-                if not job['manual'] and not self.setting(job['user_id'],message['sender_id'])['enabled']:
+                settings=self.setting(job['user_id'],message['sender_id'])
+                if not settings['voice_available']:raise ValueError('该角色的音色已停用，请在角色资料中重新选择')
+                if not job['manual'] and not settings['enabled']:
                     raise ValueError('已关闭该角色的语音回复')
                 size=billed_characters(message['content'])
                 if not 0<size<=self.config.max_tts_characters:raise ValueError('回复超过单条语音字数上限，请阅读文字')
@@ -103,10 +120,10 @@ class VoiceService:
             self.conn.execute('INSERT INTO media_usage(user_id,day,audio_seconds,image_calls,tts_characters) VALUES(?,?,0,0,?)',
                               (job['user_id'],used['day'],size))
             token=uuid.uuid4().hex;digest=hashlib.sha256(message['content'].encode()).hexdigest()
-            self.conn.execute("UPDATE voice_reply SET status='running',attempt=attempt+1,voice_id=?,instructions=?,source_hash=?,lease_token=?,lease_until=? WHERE id=?",
-                              (self.config.tts_voice_id,self.config.tts_instructions,digest,token,time.time()+120,job['id']))
+            self.conn.execute("UPDATE voice_reply SET status='running',attempt=attempt+1,voice_id=?,model=?,instructions=?,source_hash=?,lease_token=?,lease_until=? WHERE id=?",
+                              (settings['resolved_voice_id'],self.config.tts_model,self.config.tts_instructions,digest,token,time.time()+120,job['id']))
             return {**job,'token':token,'text':message['content'],'size':size,'source_hash':digest,
-                    'voice_id':self.config.tts_voice_id,'instructions':self.config.tts_instructions,'persona_id':message['sender_id']}
+                    'voice_id':settings['resolved_voice_id'],'model':self.config.tts_model,'instructions':self.config.tts_instructions,'persona_id':message['sender_id']}
 
     def process_one(self):
         with self._lock:
@@ -150,11 +167,12 @@ class VoiceService:
                     self.conn.execute("UPDATE voice_reply SET status='failed',error=?,lease_token=NULL,lease_until=0 WHERE id=? AND lease_token=?",(error,job['id'],job['token']))
         finally:
             if self.call_logs is not None:
-                self.call_logs.append({'id':'call_'+uuid.uuid4().hex,'started_at':started,'layer':'media','model':'doubao-seed-tts-3.0',
+                self.call_logs.append({'id':'call_'+uuid.uuid4().hex,'started_at':started,'layer':'media','model':job['model'],
                     'purpose':'speech_synthesis','status':'error' if error else 'aborted' if self._stop.is_set() else 'ok',
                     'duration_ms':round((time.perf_counter()-clock)*1000,2),'user_id':job['user_id'],'persona_id':job['persona_id'],
                     'generation_id':None,'job_id':str(job['id']),'attempt_id':job['token'],'attempt':job['attempt']+1,'call_index':1,
                     'input_tokens':None,'output_tokens':None,'cached_input_tokens':None,'tts_characters':job['size'],
+                    'voice_id':job['voice_id'],
                     'error':{'kind':'speech_synthesis','message':error} if error else None})
             with self._lock:self._active=None
         return True
