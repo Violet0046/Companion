@@ -32,12 +32,15 @@ class VoiceService:
     def configured(self):
         return bool(self.config.tts_api_key and self.config.tts_voice_id and self.config.daily_tts_characters)
 
+    def catalogue(self):
+        return {'voices':catalogue(self.config),'default_voice_id':self.config.tts_voice_id}
+
     def setting(self,user,persona,enabled=None,*,voice_id=None):
         with transaction(self.conn):
             self.media.conversations.authorizer.require_persona(user,persona)
             voices=catalogue(self.config)
             if voice_id is not None:
-                if voice_id and not any(v['id']==voice_id for v in voices):raise ValueError('该音色不在当前可选列表中')
+                if not any(v['id']==voice_id for v in voices):raise ValueError('请选择当前可用的音色')
                 self.conn.execute('INSERT INTO user_settings(user_id,persona_id,voice_id) VALUES(?,?,?) '
                     'ON CONFLICT(user_id,persona_id) DO UPDATE SET voice_id=excluded.voice_id,updated_at=CURRENT_TIMESTAMP',
                     (user,persona,voice_id))
@@ -47,8 +50,11 @@ class VoiceService:
                     'ON CONFLICT(user_id,persona_id) DO UPDATE SET voice_reply=excluded.voice_reply,updated_at=CURRENT_TIMESTAMP',
                     (user,persona,int(enabled)))
             row=self.conn.execute('SELECT voice_reply,voice_id FROM user_settings WHERE user_id=? AND persona_id=?',(user,persona)).fetchone()
-            selected=row['voice_id'] if row else ''
-            resolved=selected or self.config.tts_voice_id
+            selected=row['voice_id'] if row and row['voice_id'] else self.config.tts_voice_id
+            if row is None or not row['voice_id']:
+                self.conn.execute('INSERT INTO user_settings(user_id,persona_id,voice_id) VALUES(?,?,?) '
+                    'ON CONFLICT(user_id,persona_id) DO UPDATE SET voice_id=excluded.voice_id', (user,persona,selected))
+            resolved=selected
             choice=next((v for v in voices if v['id']==resolved),None)
             if enabled and choice is None:raise ValueError('请先选择当前可用的角色音色')
         return {'enabled':bool(row and row['voice_reply']),'configured':self.configured,

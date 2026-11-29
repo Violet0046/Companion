@@ -23,6 +23,12 @@ def config(request:Request):
             'usage':svc.usage(user)}
 
 
+@router.get('/voices')
+def voice_catalogue(request:Request):
+    svc,_=target(request)
+    return svc.voice.catalogue()
+
+
 @router.get('/replies/{message_id}/voice')
 def reply_voice(request:Request,message_id:int):
     svc,user=target(request)

@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from companion_ever.characters.service import PersonaEditConflict
 from companion_ever.entrypoints.web.schemas import PersonaCreateIn, PersonaEditIn
+from companion_ever.infrastructure.database.connection import transaction
 
 router = APIRouter()
 
@@ -61,7 +62,10 @@ def create_persona(
     ctx, _ = _ctx_and_cfg(request)
     persona_id = (payload.persona_id or "").strip()
     try:
-        persona_id=ctx.services.persona.create_named(user_id,persona_id,payload.definition,payload.template_id)
+        with transaction(ctx.conn):
+            persona_id=ctx.services.persona.create_named(user_id,persona_id,payload.definition,payload.template_id)
+            # Older API clients may omit the field; still persist one concrete voice.
+            ctx.services.voice.setting(user_id,persona_id,voice_id=payload.voice_id or ctx.services.voice.config.tts_voice_id)
     except Exception as exc:
         raise _fail(exc)
     return {"user_id": user_id, "persona_id": persona_id, "status": "created"}

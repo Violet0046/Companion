@@ -163,6 +163,7 @@ const base = () => S.group ? `/api/groups/${S.group.id}` : `/api/persona/${encod
 const mediaComposer=CompanionMedia.init({api,toast,send,identity:()=>S.account?.csrf_token || '',
   onCapabilities:()=>{for(const el of $('chat').querySelectorAll('.msg[data-id]')){const message=S.messages.find(m=>String(m.id)===el.dataset.id);if(message)mediaComposer.renderVoice(el,message);}},
   onVoiceReady:(mid,asset)=>{const message=S.messages.find(m=>m.id===mid);if(!message)return;message.voice={status:'ready',asset};message.attachments=[...(message.attachments || []).filter(a=>!a.generated),asset];cacheChatWindow();if(wasAtBottom)requestAnimationFrame(()=>anchorBottom());}});
+const voicePicker=CompanionVoices.init({toast,identity:()=>S.account?.csrf_token || ''});
 
 /* ============================================================
    页面层：消息 / 通讯录 / 我 / 会话 / 角色资料 / TA 的记忆
@@ -235,6 +236,7 @@ function rejectCachedTarget(scope) {
 
 /** 切换视图。子页面（会话/资料/记忆）不显示底部 tab */
 function showView(name) {
+  voicePicker.close(true);
   viewRequest++;closeCreateMenu();closeArchivedActions();
   if(name!=='chat'){
     closeMentionPicker(false);chatGesture=null;
@@ -712,13 +714,16 @@ function beginPersonaForm(target = null) {
   closeCreateMenu();
   const dlg = $('dialog-persona');
   const session = {target, actor:S.account?.csrf_token, user:target?.user || S.user,
-    ready:false, busy:false, original:{}, revision:null};
+    ready:false, busy:false, original:{}, revision:null,voices:[],voice_id:null};
   PF.session = session;
   PF.activeTemplate = '';
   PF.fields = [];
   $('persona-form-title').textContent = target ? '修改设定' : '新建角色';
   $('persona-template-options').classList.toggle('hidden', !!target);
   $('persona-edit-hint').classList.toggle('hidden', !target);
+  $('persona-voice-field').classList.toggle('hidden',!!target);
+  $('persona-voice-name').textContent='选择音色并试听';
+  $('btn-persona-voice').disabled=true;
   $('persona-form-error').classList.add('hidden');
   $('persona-form-error').textContent = '';
   $('pf-fields').innerHTML = '<div class="empty">载入设定中…</div>';
@@ -737,6 +742,7 @@ function currentPersonaForm(session) {
 
 function closePersonaDialog(force = false) {
   if (PF.session?.busy && !force) return;
+  voicePicker.close(true);
   if (document.activeElement && $('dialog-persona').contains(document.activeElement)) document.activeElement.blur();
   PF.session = null;
   $('dialog-persona').classList.add('hidden');
@@ -746,17 +752,29 @@ function closePersonaDialog(force = false) {
 async function openCreatePersona() {
   const session = beginPersonaForm();
   try {
-    const data = await api('/api/persona-templates');
+    const [data,catalogue] = await Promise.all([api('/api/persona-templates'),api('/api/media/voices')]);
     if (!currentPersonaForm(session)) return;
     PF.fields = data.fields || [];
     PF.templates = data.templates || [];
+    session.voices=catalogue.voices || [];
+    $('btn-persona-voice').disabled=!session.voices.length;
     renderTemplateCards();
     renderPersonaFields();
     session.ready = true;
     $('btn-persona-save').disabled = false;
   } catch (error) {
-    if (currentPersonaForm(session)) showPersonaFormError('拿不到角色模板：' + error.message);
+    if (currentPersonaForm(session)) showPersonaFormError('读取创建资料失败：' + error.message);
   }
+}
+
+function choosePersonaVoice(){
+  const session=PF.session;
+  if(!session || !currentPersonaForm(session) || session.busy || !session.voices.length)return;
+  voicePicker.open({voices:session.voices,selected:session.voice_id,current:()=>currentPersonaForm(session),
+    onSelect:async id=>{
+      if(!currentPersonaForm(session))return;
+      session.voice_id=id;$('persona-voice-name').textContent=session.voices.find(v=>v.id===id)?.name || '已选择';
+    }});
 }
 
 async function openEditPersona(user, persona) {
@@ -963,6 +981,7 @@ async function savePersona() {
   const definition = collectPersonaDefinition();
   if (!definition.name) { toast('给角色起个名字'); return; }
   if (!session.target && !definition.identity) { toast('写一句这个角色是谁'); return; }
+  if (!session.target && !session.voice_id) { toast('先为角色选择音色，可以试听后再决定');choosePersonaVoice();return; }
   // 表单提交显示名；服务器生成独立的不可变角色 ID。
   const personaId = String(definition.name).trim();
   if (personaId.includes(',')) { toast('名字里不能有逗号'); return; }
@@ -985,7 +1004,7 @@ async function savePersona() {
     }
     const created=await api(`/api/persona/${enc(user)}`, {
       method: 'POST',
-      body: JSON.stringify({ persona_id: personaId, definition: JSON.stringify(definition) }),
+      body: JSON.stringify({ persona_id: personaId, definition: JSON.stringify(definition),voice_id:session.voice_id }),
     });
     if (!currentPersonaForm(session)) return;
     closePersonaDialog(true);
@@ -1918,7 +1937,7 @@ function renderProfile(user, persona, info) {
       <div class="row"><span>置顶聊天</span><label class="switch-row switch-inline"><input type="checkbox" id="profile-pin" role="switch" aria-label="置顶聊天"><i class="switch" aria-hidden="true"></i></label></div>
       <div class="row"><span>主动联系</span><label class="switch-row switch-inline"><input type="checkbox" id="btn-proactive" role="switch" aria-label="主动联系" aria-busy="true" disabled><i class="switch" aria-hidden="true"></i></label></div>
       <div class="row"><span>语音回复<small class="voice-setting-hint" id="voice-setting-hint">新回复自动合成，点击播放</small></span><label class="switch-row switch-inline"><input type="checkbox" id="profile-voice" role="switch" aria-label="语音回复" disabled><i class="switch" aria-hidden="true"></i></label></div>
-      <label class="row voice-choice-row"><span>角色音色</span><span class="row-val"><select id="profile-voice-id" class="voice-select" aria-label="角色音色" disabled><option>加载中…</option></select><span class="chev" aria-hidden="true">›</span></span></label>
+      <button class="row voice-choice-row" id="profile-voice-choice" type="button" disabled><span>角色音色</span><span class="row-val"><span id="profile-voice-name">加载中…</span><span class="chev" aria-hidden="true">›</span></span></button>
       ${S.debug ? '<div class="row" id="row-relation"><span>后台记忆</span><span class="row-val">任务状态 <span class="chev">›</span></span></div>' : ''}
     </div>
     <div class="dlg-danger">
@@ -1934,7 +1953,7 @@ function renderProfile(user, persona, info) {
   if (S.debug && maintenance) maintenance.onclick = () => openRelation(user, persona);
   q('btn-persona-delete').onclick = () => deletePersona(user, persona);
   bindPin(q('profile-pin'),user,persona);
-  bindVoiceSetting(q('profile-voice'),q('voice-setting-hint'),q('profile-voice-id'),user,persona);
+  bindVoiceSetting(q('profile-voice'),q('voice-setting-hint'),q('profile-voice-choice'),q('profile-voice-name'),user,persona);
   const initiative=q('btn-proactive');
   if (initiative) {
     const owner=cacheOwner(),actor=S.account?.csrf_token;
@@ -1962,34 +1981,27 @@ function renderProfile(user, persona, info) {
   }
 }
 
-function bindVoiceSetting(toggle,hint,select,user,persona){
+function bindVoiceSetting(toggle,hint,choice,name,user,persona){
   const actor=S.account?.csrf_token,request=S.profileRequest,path=personaScope(user,persona)+'/voice';
   const current=()=>actor===S.account?.csrf_token && request===S.profileRequest && toggle.isConnected;
   let saved=null;
   function apply(state){
     if(!current())return;saved=state;toggle.checked=state.enabled;toggle.disabled=!state.enabled && (!state.configured || !state.voice_available);
     hint.textContent=!state.voice_available?'请重新选择角色音色':state.configured?'新回复自动合成，点击播放':'语音服务暂未开启，可先选择音色';
-    const voices=state.voices || [],fallback=voices.find(v=>v.id===state.default_voice_id);
-    select.replaceChildren();
-    for(const voice of [{id:'',name:`跟随默认${fallback?'（'+fallback.name+'）':''}`},...voices]){
-      const option=document.createElement('option');option.value=voice.id;option.textContent=voice.name;select.appendChild(option);
-    }
-    if(state.voice_id && !voices.some(v=>v.id===state.voice_id)){
-      const option=document.createElement('option');option.value=state.voice_id;option.textContent='原音色已停用';option.disabled=true;select.appendChild(option);
-    }
-    select.value=state.voice_id || '';select.disabled=!voices.length;
+    name.textContent=state.voice_name;choice.disabled=!state.voices?.length;
   }
   async function save(payload){
-    toggle.disabled=true;select.disabled=true;
+    toggle.disabled=true;choice.disabled=true;
     try{
       const next=await api(path,{method:'PUT',body:JSON.stringify(payload)});
       if(!current())return;apply(next);
       toast('voice_id' in payload?'音色已更新，已保存的语音保留原音色':next.enabled?'已开启，此后新回复会自动生成语音':'已关闭自动语音，可对单条回复点“听语音”');
-    }catch(error){if(current()){if(saved)apply(saved);toast(error.message || '设置失败');}}
+    }catch(error){if(current()){if(saved)apply(saved);throw error;}}
   }
-  toggle.onchange=()=>save({enabled:toggle.checked});
-  select.onchange=()=>save({voice_id:select.value});
-  api(path).then(apply).catch(()=>{if(current()){hint.textContent='语音设置暂不可用';select.options[0].textContent='暂不可用';}});
+  toggle.onchange=()=>save({enabled:toggle.checked}).catch(error=>toast(error.message || '设置失败'));
+  choice.onclick=()=>{if(saved)voicePicker.open({voices:saved.voices,selected:saved.voice_id,current,
+    onSelect:async id=>{if(id!==saved.voice_id)await save({voice_id:id});}});};
+  api(path).then(apply).catch(()=>{if(current()){hint.textContent='语音设置暂不可用';name.textContent='暂不可用';}});
 }
 
 /* ---------- 后台记忆任务（仅调试入口） ---------- */
@@ -3993,6 +4005,7 @@ $('password-cancel').onclick = cancelPasswordForm;
 /* 角色设定对话框 */
 $('btn-persona-cancel').onclick = () => closePersonaDialog();
 $('btn-persona-save').onclick = savePersona;
+$('btn-persona-voice').onclick = choosePersonaVoice;
 // 点遮罩关闭（右上角不放叉号——底部的"取消"已经够了）
 $('dialog-persona').addEventListener('click', (e) => {
   if (e.target === e.currentTarget) closePersonaDialog();

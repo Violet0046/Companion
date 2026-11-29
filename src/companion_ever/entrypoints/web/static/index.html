@@ -323,6 +323,10 @@
           <div class="dlg-label">从模板开始</div>
           <div class="tpl-list" id="tpl-list"></div>
         </div>
+        <div id="persona-voice-field">
+          <div class="dlg-label">角色音色 <span class="voice-required">必选</span></div>
+          <button id="btn-persona-voice" class="voice-form-button" type="button" disabled><span id="persona-voice-name">选择音色并试听</span><span class="chev" aria-hidden="true">›</span></button>
+        </div>
         <div class="dlg-label">角色设定</div>
         <p id="persona-edit-hint" class="dlg-hint hidden">可补充或修改设定，清空可选项即可移除。</p>
         <div id="pf-fields"></div>
@@ -344,6 +348,18 @@
   </div>
   <div id="record-overlay" class="record-overlay hidden" role="status"><div><span id="record-clock">0″</span><p id="record-instruction">松开 发送，上滑 取消</p></div></div>
   <script src="/media.js"></script>
+  <div id="voice-picker" class="dlg voice-picker hidden" role="dialog" aria-modal="true" aria-labelledby="voice-picker-title">
+    <div class="dlg-card">
+      <div class="dlg-head">
+        <button id="voice-picker-close" class="voice-picker-action" type="button" aria-label="关闭音色选择">取消</button>
+        <span id="voice-picker-title">选择角色音色</span>
+        <button id="voice-picker-use" class="voice-picker-action" type="button">使用</button>
+      </div>
+      <p id="voice-picker-status" class="voice-picker-status" role="status">点选音色试听，选好后点击使用</p>
+      <div id="voice-picker-list" class="voice-picker-list" role="radiogroup" aria-label="角色音色"></div>
+    </div>
+  </div>
+  <script src="/voices.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

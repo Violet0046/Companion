@@ -193,6 +193,12 @@ class MediaConfig:
                     raise ValueError('每个音色需要有效的 id 和 name')
                 if item['id'] in seen:raise ValueError('音色ID不能重复')
                 seen.add(item['id'])
+                preview_url=item.get('preview_url','')
+                if not isinstance(preview_url,str):raise ValueError('试听地址必须是HTTPS地址')
+                if preview_url:
+                    preview=urlsplit(preview_url)
+                    if preview.scheme!='https' or not preview.hostname or preview.username or preview.password or preview.fragment or any(c.isspace() for c in preview_url):
+                        raise ValueError('试听地址必须是HTTPS地址')
 
 
 @dataclass(frozen=True)

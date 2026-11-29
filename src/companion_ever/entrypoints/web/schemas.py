@@ -25,7 +25,7 @@ class ChatIn(BaseModel):
 
 class VoiceSettingIn(BaseModel):
     enabled: bool | None = None
-    voice_id: str | None = Field(default=None,max_length=160)
+    voice_id: str | None = Field(default=None,min_length=1,max_length=160)
 
 
 class CloseSessionIn(BaseModel):
@@ -154,6 +154,7 @@ class PersonaCreateIn(BaseModel):
     persona_id: str
     template_id: str = ""
     definition: Optional[str] = None
+    voice_id: str | None = Field(default=None,min_length=1,max_length=160)
 
 
 class PersonaEditIn(BaseModel):
