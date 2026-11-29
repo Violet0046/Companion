@@ -201,22 +201,33 @@ class SpeechSynthesizer:
 
 
 def clone_tts_error(event, status=None, headers=None, secret=''):
-    if isinstance(event,dict) and isinstance(event.get('error'),dict):
-        return tts_error(event,status,headers,secret)
-    code=event.get('code') if isinstance(event,dict) else None
-    message=event.get('message','') if isinstance(event,dict) else ''
-    code=str(code) if type(code) is int else 'provider_error'
+    event=event if isinstance(event,dict) else {}
+    detail=next((event[k] for k in ('error','header') if isinstance(event.get(k),dict)),event)
+    detail=dict(detail)
+    if not detail.get('request_id') and detail.get('reqid'):detail['request_id']=detail['reqid']
+    parsed=tts_error({'error':detail},status,headers,secret)
+    raw_code=detail.get('code')
+    code=str(raw_code) if type(raw_code) is int else raw_code.strip() if isinstance(raw_code,str) else ''
+    if not re.fullmatch(r'\d{1,10}',code):code=parsed.details['provider_code']
+    message=detail.get('message','')
+    if not message and isinstance(event.get('error'),str):message=event['error']
     local='复刻语音合成未完成，请核对模型、资源ID及服务开通状态'
-    if isinstance(message,str) and 'resource ID is mismatched with speaker related resource' in message:
+    if code=='45000030' or isinstance(message,str) and 'requested resource not granted' in message:
+        local='当前项目未获复刻服务资源授权，请核对同一项目的声音复刻2.0服务开通状态'
+    elif isinstance(message,str) and 'resource ID is mismatched with speaker related resource' in message:
         local='复刻音色与服务资源不匹配，请核对项目、复刻服务开通状态和资源ID'
-    elif status in (401,403):local='复刻语音Key或项目缺少调用权限'
+    elif code!='provider_error' and not code.isdigit():return parsed
+    elif status==401:local='复刻语音Key未通过服务商认证'
+    elif status==403:local='复刻语音请求被服务商拒绝，请核对项目、音色及资源权限'
     elif code=='45002001':local='过滤后没有可朗读的文字'
     elif status==429:local='复刻语音请求过于频繁，请稍后重试'
+    details={**parsed.details,'provider_code':code}
     logid=(headers or {}).get('x-tt-logid')
-    details={'provider_code':code,'http_status':status}
     if isinstance(logid,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',logid) and (not secret or secret not in logid):
-        details['request_id']=logid
-    return SpeechError(local+'（'+code+'）',**details)
+        details['provider_logid']=logid
+    if isinstance(message,str) and '[resource_id=volc.seedicl.default]' in message:
+        details['provider_resource_id']='volc.seedicl.default'
+    return SpeechError(local+('（'+code+'）' if code!='provider_error' else ''),**details)
 
 
 class ClonedSpeechSynthesizer:
